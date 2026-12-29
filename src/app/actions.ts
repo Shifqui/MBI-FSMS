@@ -1,0 +1,131 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import type { SettingName } from '@/domain/defaults';
+import { litres, signedLitres } from '@/domain/numbers';
+import { plainDay } from '@/domain/time';
+import { change, RuleError, type Ctx } from '@/server/context';
+import { getDb } from '@/server/db';
+import { adjustStock, closeDay, decideAdjustment } from '@/server/closing';
+import { askCorrection, decideCorrection, type CorrectionKind } from '@/server/corrections';
+import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
+import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
+import { addHoliday, changeSetting, removeHoliday } from '@/server/settings';
+import { addNozzle, addPump, correctStartReading, saveFuel, saveTank, startStation, switchOff } from '@/server/station';
+import { updateAlerts } from '@/server/stock';
+import { addUser, createFirstOwner, resetPassword, setUserActive, signIn, signOut } from '@/server/users';
+import { currentUser, HOME, setSession, takeSession } from './session';
+
+export type FormState = { error?: string; fields?: Record<string, string>; ok?: string; next?: string; at?: number };
+type Input = Record<string, string>;
+type Result = string | { ok?: string; next?: string };
+
+const input = (data: FormData): Input => Object.fromEntries([...data].filter((e): e is [string, string] => typeof e[1] === 'string'));
+
+async function guarded<T>(run: () => Promise<T>): Promise<T | FormState> {
+  try {
+    return await run();
+  } catch (e) {
+    if (e instanceof RuleError) return { error: e.message, fields: e.fields, at: Date.now() };
+    throw e;
+  }
+}
+
+/** Every change goes through here: signed in, one at a time, and the time comes from the server */
+async function act(data: FormData, run: (ctx: Ctx, f: Input) => Promise<Result>): Promise<FormState> {
+  const user = await currentUser();
+  if (!user) redirect('/login');
+  const db = await getDb();
+  return guarded(async () => {
+    const result = await change(db, user, new Date(), (ctx) => run(ctx, input(data)));
+    revalidatePath('/', 'layout');
+    return { ...(typeof result === 'string' ? { ok: result } : result), at: Date.now() };
+  });
+}
+
+// Accounts
+
+export async function signInAction(_: FormState, data: FormData): Promise<FormState> {
+  const f = input(data), failed = await guarded(async () => { await setSession(await signIn(await getDb(), f.username, f.password, new Date())); return null; });
+  return failed ?? redirect('/');
+}
+
+export async function signOutAction() {
+  const token = await takeSession();
+  if (token) await signOut(await getDb(), token);
+  redirect('/login');
+}
+
+export async function firstOwnerAction(_: FormState, data: FormData): Promise<FormState> {
+  const f = input(data), failed = await guarded(async () => {
+    const code = process.env.SETUP_CODE;
+    if (process.env.NODE_ENV === 'production' && (!code || f.code !== code)) throw new RuleError('The setup code is wrong.', { code: 'This does not match SETUP_CODE on the server.' });
+    const db = await getDb();
+    await createFirstOwner(db, f, new Date());
+    await setSession(await signIn(db, f.username, f.password, new Date()));
+    return null;
+  });
+  return failed ?? redirect('/setup');
+}
+
+export const addUserAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `${(await addUser(c, f)).name} can sign in now.`);
+export const userActiveAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setUserActive(c, Number(f.id), f.active === 'yes'); return f.active === 'yes' ? 'Account switched on.' : 'Account switched off.'; });
+export const resetPasswordAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await resetPassword(c, Number(f.id), f.password); return 'Password changed. They have to sign in again.'; });
+
+// Readings
+
+export async function checkClosingAction(pumpId: number, typed: Input): Promise<{ checks?: ReadingCheck[]; error?: string }> {
+  const user = await currentUser();
+  if (!user) redirect('/login');
+  const db = await getDb(), result = await guarded(async () => ({ checks: await checkClosing({ sql: db, user, now: new Date() }, Number(pumpId), typed) }));
+  return 'checks' in result ? result : { error: (result as FormState).error };
+}
+export const saveClosingAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await saveClosing(c, Number(f.pumpId), f); return { ok: 'Readings saved.', next: '/readings' }; });
+export const saveDipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await saveDip(c, Number(f.tankId), f.depth); return { ok: 'Dip saved.', next: '/readings' }; });
+export const correctReadingAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await correctReading(c, Number(f.id), f.value, f.reason); return 'Reading corrected. The first reading stays on record.'; });
+export const meterEventAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await recordMeterEvent(c, f); return 'Saved.'; });
+export const cancelMeterEventAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelMeterEvent(c, Number(f.id), f.reason); return 'Taken out. It stays in the audit trail.'; });
+
+// Deliveries
+
+export async function checkArrivalAction(typed: Input): Promise<ArrivalView | null> {
+  const user = await currentUser();
+  if (!user) redirect('/login');
+  const db = await getDb(), result = await guarded(() => change(db, user, new Date(), (c) => checkArrival(c, typed)));
+  return 'readings' in result ? result : null;
+}
+export const enterDeliveryAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const d = await enterDelivery(c, f), what = `${litres(d.litres)} L of ${d.fuel}`;
+  return d.waiting ? { ok: `Delivery sent. ${what} counts in stock when the manager confirms it.`, next: '/readings' } : { ok: `Delivery saved. ${what} now counts in stock.` };
+});
+export const confirmDeliveryAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const d = await confirmDelivery(c, Number(f.id), f.cost); return `Delivery confirmed. ${litres(d.litres)} L of ${d.fuel} now counts in stock.`; });
+export const correctDeliveryAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await correctDelivery(c, Number(f.id), f); return 'Delivery corrected. The first entry stays on record.'; });
+export const cancelDeliveryAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelDelivery(c, Number(f.id), f.reason); return 'Delivery taken out. It stays on record.'; });
+
+// Stock and closing
+
+export const adjustStockAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const a = await adjustStock(c, f);
+  return a.waiting ? 'Sent to the owner. It counts in stock when the owner approves it.' : `Adjustment saved. ${signedLitres(a.litres)} of ${a.fuel}.`;
+});
+export const decideAdjustmentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await decideAdjustment(c, Number(f.id), f.decision === 'approve'); return f.decision === 'approve' ? 'Adjustment approved.' : 'Adjustment refused. Stock stays as it was.'; });
+export const closeDayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `${plainDay((await closeDay(c, Number(f.id))).day)} is closed. The next day starts from this book stock.`);
+export const askCorrectionAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const { waiting } = await askCorrection(c, { kind: f.kind as CorrectionKind, subjectId: Number(f.id), value: f.value, reason: f.reason });
+  return waiting ? 'Sent to the owner. Nothing changes until the owner approves it.' : 'Corrected. The figures after it have been worked out again.';
+});
+export const decideCorrectionAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await decideCorrection(c, Number(f.id), f.decision === 'approve'); return f.decision === 'approve' ? 'Correction approved. The figures after it have been worked out again.' : 'Correction refused. Nothing changed.'; });
+
+// Setup and limits
+
+export const startStationAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await startStation(c, { asOf: f.asOf, values: f }); await updateAlerts(c, true); return { ok: 'The station has started.', next: HOME[c.user.role] }; });
+export const correctStartReadingAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await correctStartReading(c, Number(f.id), f.value, f.reason); return 'Starting reading corrected.'; });
+export const saveTankAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await saveTank(c, f.id ? Number(f.id) : null, f); await updateAlerts(c, true); return 'Tank saved.'; });
+export const saveFuelAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await saveFuel(c, f.id ? Number(f.id) : null, f); await updateAlerts(c, true); return 'Fuel saved.'; });
+export const addPumpAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await addPump(c, f); return 'Pump added.'; });
+export const addNozzleAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await addNozzle(c, f); return 'Nozzle added.'; });
+export const switchOffAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await switchOff(c, f.kind === 'tank' ? 'tank' : 'nozzle', Number(f.id), f.off === 'yes'); await updateAlerts(c, true); return f.off === 'yes' ? 'Switched off.' : 'Switched on.'; });
+export const addHolidayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await addHoliday(c, f); await updateAlerts(c, true); return 'Holiday added.'; });
+export const removeHolidayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await removeHoliday(c, Number(f.id)); await updateAlerts(c, true); return 'Holiday removed.'; });
+export const changeSettingAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await changeSetting(c, f.name as SettingName, f.fuelId ? Number(f.fuelId) : null, f.value); await updateAlerts(c, true); return 'Limit saved. It applies from today.'; });
