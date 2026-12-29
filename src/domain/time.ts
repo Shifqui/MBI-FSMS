@@ -1,0 +1,61 @@
+// All times are Sri Lankan (G4). Sri Lanka has no daylight saving, so the offset is fixed.
+// A "day" is a plain YYYY-MM-DD string, so it never shifts with the server's own time zone.
+
+const ZONE = 'Asia/Colombo';
+const OFFSET = '+05:30';
+
+const parts = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function read(at: Date) {
+  const p = Object.fromEntries(parts.formatToParts(at).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+
+export const dayOf = (at: Date) => read(at).day;
+export const timeOf = (at: Date) => read(at).time;
+
+/** The value of a datetime-local input: 2026-12-29T14:05 */
+export const toLocalInput = (at: Date) => `${read(at).day}T${read(at).time}`;
+
+export function fromLocalInput(text: unknown): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(text ?? ''))) return null;
+  const at = new Date(String(text).slice(0, 16) + ':00' + OFFSET);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+/** The moment a Sri Lankan clock shows this time on this day */
+export const at = (day: string, time: string) => new Date(`${day}T${time}:00${OFFSET}`);
+
+export const isDay = (text: unknown): text is string =>
+  /^\d{4}-\d{2}-\d{2}$/.test(String(text ?? '')) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().startsWith(String(text));
+
+export function addDays(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+
+export const isSunday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() === 0;
+
+const fmt = (options: Intl.DateTimeFormatOptions) => {
+  const f = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...options });
+  return (day: string) => f.format(new Date(`${day}T00:00:00Z`)).replace(',', '');
+};
+/** Tue 29 Dec */
+export const shortDay = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
+/** 29 Dec */
+export const plainDay = fmt({ day: 'numeric', month: 'short' });
+/** 29 December 2026 */
+export const longDay = fmt({ day: 'numeric', month: 'long', year: 'numeric' });
+
+/** 10:05 PM */
+export function clock(time: string): string {
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+/** 29 Dec, 10:05 PM */
+export const moment = (when: Date) => `${plainDay(dayOf(when))}, ${clock(timeOf(when))}`;

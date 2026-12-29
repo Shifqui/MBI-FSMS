@@ -1,0 +1,92 @@
+// Every starting value that a person may still want to change, in one place.
+// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there.
+// After the first start these are rows in the database: the owner changes them on the Limits page,
+// and the manager or owner changes fuels, tanks and pumps on the Setup page.
+
+export type Status = 'Confirmed' | 'Proposal' | 'Open';
+
+export type SettingName =
+  | 'closing_time'
+  | 'adjust_alone_litres'
+  | 'unusual_sales_factor'
+  | 'average_days'
+  | 'low_days'
+  | 'very_low_days'
+  | 'off_day_extra_days'
+  | 'delivery_lead_days'
+  | 'closed_meter_corrections';
+
+export type SettingSpec = {
+  label: string;
+  help: string;
+  rule: string;
+  status: Status;
+  kind: 'number' | 'whole' | 'time' | 'switch';
+  unit?: string;
+  min?: number;
+  max?: number;
+  /** One value for each fuel, not one for the station */
+  perFuel?: boolean;
+  value: string;
+};
+
+export const SETTINGS: Record<SettingName, SettingSpec> = {
+  low_days: {
+    label: 'Low stock level', help: 'A tank is low with less than this many days of usable fuel.',
+    rule: 'L2, L9', status: 'Proposal', kind: 'number', unit: 'days', min: 0.5, max: 30, perFuel: true, value: '3',
+  },
+  very_low_days: {
+    label: 'Very low level', help: 'Either tank is very low with less than this many days of usable fuel.',
+    rule: 'L10', status: 'Proposal', kind: 'number', unit: 'days', min: 0, max: 30, value: '1',
+  },
+  off_day_extra_days: {
+    label: 'Extra before a Sunday or holiday', help: 'The low level goes up by this much for each day without deliveries before the truck can come.',
+    rule: 'L11', status: 'Proposal', kind: 'number', unit: 'days', min: 0, max: 5, value: '1',
+  },
+  average_days: {
+    label: 'Days used for average sales', help: 'Until this many days are closed, the normal daily sales of each fuel are used instead.',
+    rule: 'L3', status: 'Open', kind: 'whole', unit: 'days', min: 1, max: 60, value: '7',
+  },
+  delivery_lead_days: {
+    label: 'Days from order to delivery', help: 'Sundays and holidays do not count.',
+    rule: 'L5', status: 'Confirmed', kind: 'whole', unit: 'days', min: 1, max: 14, value: '1',
+  },
+  adjust_alone_litres: {
+    label: 'Adjustment the manager can make alone', help: 'The owner approves anything above this.',
+    rule: 'C5, P8', status: 'Confirmed', kind: 'number', unit: 'litres', min: 0, max: 1000, value: '10',
+  },
+  unusual_sales_factor: {
+    label: 'Unusual meter reading', help: 'A reading is checked with the person when it is more than this many times the nozzle’s usual day.',
+    rule: 'R8', status: 'Confirmed', kind: 'number', unit: 'times', min: 1, max: 20, value: '3',
+  },
+  closing_time: {
+    label: 'Closing time', help: 'All meters are read at this time, with pumping stopped.',
+    rule: 'R1', status: 'Confirmed', kind: 'time', value: '22:00',
+  },
+  closed_meter_corrections: {
+    label: 'Correct a meter reading after the day is closed', help: 'When this is on, the manager can ask and the owner approves. When it is off, a closed reading is final.',
+    rule: 'C11', status: 'Open', kind: 'switch', value: 'off',
+  },
+};
+
+export const STATION_NAME = 'MBI Fuel Station';
+
+export const FUELS = [
+  { name: 'Petrol 92', shortCode: '92', orderLitres: 6600, normalDailyLitres: 1800, lowDays: '2.5', lowDaysStatus: 'Confirmed' as Status },
+  { name: 'Auto Diesel', shortCode: 'AD', orderLitres: 6600, normalDailyLitres: 1000, lowDays: '3', lowDaysStatus: 'Proposal' as Status },
+];
+
+/** T8 and T6: 2,000 imperial gallons, filled to 95% at most, with 5% dead stock */
+export const TANKS = [
+  { name: 'Tank 1', fuel: 'Petrol 92', capacityLitres: 9092, safeFillPct: 95, deadStockPct: 5 },
+  { name: 'Tank 2', fuel: 'Auto Diesel', capacityLitres: 9092, safeFillPct: 95, deadStockPct: 5 },
+];
+
+/** T4 and T5 */
+export const PUMPS = [
+  { name: 'Pump 1', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }, { name: 'Nozzle 2', tank: 'Tank 2' }] },
+  { name: 'Pump 2', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }] },
+  { name: 'Pump 3', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 2' }] },
+];
+
+export const ADJUSTMENT_KINDS = ['Spill', 'Tank cleaning', 'Other'];

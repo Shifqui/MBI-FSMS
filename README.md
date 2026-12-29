@@ -1,2 +1,64 @@
 # MBI-FSMS
-MBI Fuel Station Management System
+
+MBI Fuel Station Management System. This first version keeps the **fuel stock** of one station: what comes in, what goes out through the pumps, and what should be left in each tank.
+
+It runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
+
+## Who does what
+
+| | Pump operator | Manager | Owner |
+|---|---|---|---|
+| Enter closing readings, dips and deliveries | Yes | Yes | Yes |
+| See stock, costs and warnings | | Yes | Yes |
+| Confirm deliveries, correct typing mistakes, close the day | | Yes | Yes |
+| Adjust stock | | Up to 10 L alone | Yes |
+| Correct a closed day | | Asks the owner | Approves |
+| Set up tanks, pumps, fuels and holidays | | Yes | Yes |
+| Change limits and people | | | Yes |
+
+Every entry, change and approval is kept in an audit trail that nobody can edit.
+
+## Try it on your computer
+
+You need [Node.js](https://nodejs.org) 22 or newer.
+
+```
+npm install
+npm run demo
+npm run dev
+```
+
+`npm run demo` fills in 4 weeks of made-up days and prints a password for the sample owner, manager and operator. Then open http://localhost:3000.
+
+Records are kept in the `.data` folder. To start again, stop the system and delete that folder. To try it with an empty station, leave out `npm run demo`: the first page creates the owner's account.
+
+## Run it for a real station
+
+1. Create a Postgres database and set `DATABASE_URL` to its address.
+2. Set `SETUP_CODE` to a long code of your own. It is asked for once, when the owner's account is created, so that nobody else can claim the system first.
+3. Run `npm run migrate`, then `npm run build` and `npm start`. Run `npm run migrate` again after every update.
+4. Put it behind an `https` address, and back the database up every day.
+
+On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day.
+
+## Values that may still change
+
+The owner changes the limits on the **Limits** page, which also shows which ones are not agreed yet. Tanks, pumps, fuels, normal daily sales and holidays are on the **Setup** page. The values a new station starts with are all in [`src/domain/defaults.ts`](src/domain/defaults.ts).
+
+## Not in this version
+
+- Dip charts, loss checks, the water check and the check of delivered litres. They start once the tanks are calibrated or correct charts are obtained.
+- Losses in rupees and the commission, which need the loss checks.
+- Sinhala and Tamil screens for the pump operators.
+- Text messages, ordering, sales money and shifts.
+
+## Checks
+
+```
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+`npm test` uses a built-in database. Set `TEST_DATABASE_URL` to run the same tests on a Postgres server. **That database is wiped first.**
