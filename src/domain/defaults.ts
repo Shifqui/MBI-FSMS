@@ -1,7 +1,7 @@
 // Every starting value that a person may still want to change, in one place.
 // `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there.
 // After the first start these are rows in the database: the owner changes them on the Limits page,
-// and the manager or owner changes fuels, tanks and pumps on the Setup page.
+// and the manager or owner changes fuels, tanks, pumps and shift times on the Setup page.
 
 export type Status = 'Confirmed' | 'Proposal' | 'Open';
 
@@ -60,7 +60,7 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
     rule: 'R8', status: 'Confirmed', kind: 'number', unit: 'times', min: 1, max: 20, value: '3',
   },
   closing_time: {
-    label: 'Closing time', help: 'All meters are read at this time, with pumping stopped.',
+    label: 'Closing time', help: 'The day closes at this time. The last shift reading of each nozzle is its closing reading.',
     rule: 'R1', status: 'Confirmed', kind: 'time', value: '22:00',
   },
   closed_meter_corrections: {
@@ -82,11 +82,14 @@ export const TANKS = [
   { name: 'Tank 2', fuel: 'Auto Diesel', capacityLitres: 9092, safeFillPct: 95, deadStockPct: 5 },
 ];
 
-/** T4 and T5 */
+const MAIN_SHIFTS = [{ starts: '05:00', ends: '13:30' }, { starts: '13:30', ends: '21:30' }];
+const PEAK_SHIFTS = [{ starts: '07:00', ends: '11:00' }, { starts: '16:00', ends: '20:30' }];
+
+/** T4 and T5, with the shifts in R12 */
 export const PUMPS = [
-  { name: 'Pump 1', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }, { name: 'Nozzle 2', tank: 'Tank 2' }] },
-  { name: 'Pump 2', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }] },
-  { name: 'Pump 3', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 2' }] },
+  { name: 'Pump 1', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }, { name: 'Nozzle 2', tank: 'Tank 2' }], shifts: MAIN_SHIFTS },
+  { name: 'Pump 2', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }], shifts: PEAK_SHIFTS },
+  { name: 'Pump 3', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 2' }], shifts: PEAK_SHIFTS },
 ];
 
 /** D11: filled in on the delivery form, where it can still be changed */

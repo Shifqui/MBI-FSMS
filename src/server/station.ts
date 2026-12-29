@@ -72,6 +72,7 @@ export async function seedStation(ctx: Ctx) {
   for (const p of PUMPS) {
     const pump = await id(sql.query('insert into pump (name) values ($1) returning id', [p.name]));
     for (const n of p.nozzles) await sql.query('insert into nozzle (name, pump_id, tank_id) values ($1, $2, $3)', [n.name, pump, tanks[n.tank]]);
+    for (const s of p.shifts) await sql.query('insert into pump_shift (pump_id, starts, ends, set_at) values ($1, $2, $3, $4)', [pump, s.starts, s.ends, now]);
   }
 }
 

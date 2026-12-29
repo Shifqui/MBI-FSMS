@@ -7,9 +7,11 @@ import { getSettings } from './settings';
 import { listNozzles, listTanks, replaceStartFigure, type Day } from './station';
 import { findDelivery, replaceDelivery } from './deliveries';
 import { replaceReading } from './readings';
+import { hours } from './shifts';
 import { saveResults } from './closing';
 import { updateAlerts } from './stock';
 
+// closing_reading also covers a reading at the end of a shift
 export type CorrectionKind = 'delivery_litres' | 'delivery_cost' | 'delivery_cancel' | 'starting_figure' | 'closing_reading';
 export type Correction = {
   id: number; kind: CorrectionKind; subjectId: number; day: string | null; oldValue: number; newValue: number; reason: string;
@@ -28,11 +30,11 @@ async function findSubject(sql: Sql, kind: CorrectionKind, id: number): Promise<
     return s && tank ? { dayId: null, closed: await hasClosedDay(sql), from: s.asOf, value: s.litres, what: `Starting figure of ${tank.fuel}, ${tank.name}` } : null;
   }
   if (kind === 'closing_reading') {
-    const m = await one(sql.query<{ nozzleId: number; reading: number; dayId: number; day: string; closed: boolean }>(
-      `select m.nozzle_id as "nozzleId", m.reading::float8 as reading, d.id as "dayId", d.day::text as day, d.closed_at is not null as closed from meter_entry m join stock_day d on d.id = m.stock_day_id
-       where m.id = $1 and m.kind = 'closing' and m.replaced_by_id is null and m.cancelled_at is null`, [id]));
+    const m = await one(sql.query<{ nozzleId: number; starts: string | null; ends: string; reading: number; dayId: number; day: string; closed: boolean }>(
+      `select m.nozzle_id as "nozzleId", x.starts, x.ends, m.reading::float8 as reading, d.id as "dayId", d.day::text as day, d.closed_at is not null as closed from meter_entry m join stock_day d on d.id = m.stock_day_id left join pump_shift x on x.id = m.pump_shift_id
+       where m.id = $1 and m.kind in ('closing', 'shift') and m.replaced_by_id is null and m.cancelled_at is null`, [id]));
     const n = m && (await listNozzles(sql)).find((x) => x.id === m.nozzleId);
-    return m && n ? { dayId: m.dayId, closed: m.closed, from: m.day, value: m.reading, what: `Closing reading of ${n.label}, ${n.fuel}, on ${plainDay(m.day)}` } : null;
+    return m && n ? { dayId: m.dayId, closed: m.closed, from: m.day, value: m.reading, what: `${m.starts ? 'Shift reading' : 'Closing reading'} of ${n.label}, ${n.fuel}, on ${plainDay(m.day)}${m.starts ? `, ${hours({ starts: m.starts, ends: m.ends })}` : ''}` } : null;
   }
   const d = await findDelivery(sql, id);
   if (!d || d.status !== 'confirmed') return null;

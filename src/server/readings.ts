@@ -4,26 +4,31 @@ import { dayOf, plainDay } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, text, type Ctx } from './context';
 import { getSettings } from './settings';
+import { dayShifts, type DayShift } from './shifts';
 import { dayAfter, inUse, listNozzles, listTanks, needOpenDay, tankInUse, type Day, type Nozzle } from './station';
 
 export type EntryRow = MeterEntry & {
-  id: number; seq: number; nozzleId: number; stockDayId: number | null; deliveryId: number | null; readAt: Date; note: string | null; enteredBy: string; changeReason: string | null;
+  id: number; seq: number; nozzleId: number; stockDayId: number | null; deliveryId: number | null; pumpShiftId: number | null; readAt: Date; note: string | null; enteredBy: string; changeReason: string | null;
 };
 
 const ENTRY = `m.id, m.seq, m.nozzle_id as "nozzleId", m.stock_day_id as "stockDayId", m.kind, m.reading::float8 as reading, m.new_reading::float8 as "newReading",
-  m.test_litres::float8 as "testLitres", m.delivery_id as "deliveryId", m.read_at as "readAt", m.note, u.name as "enteredBy", m.change_reason as "changeReason"`;
+  m.test_litres::float8 as "testLitres", m.delivery_id as "deliveryId", m.pump_shift_id as "pumpShiftId", m.read_at as "readAt", m.note, u.name as "enteredBy", m.change_reason as "changeReason"`;
 const LIVE = 'm.replaced_by_id is null and m.cancelled_at is null';
 
-/** A day's live meter entries in the order they happened. The closing reading comes last, whenever it was typed in. */
+/**
+ * A day's live meter entries in the order they happened. The closing reading comes last, whenever it was typed in.
+ * A delivery can be typed in after shift readings that came later, so the time counts first. It has no seconds, so within a minute the order of typing counts.
+ */
 export const dayEntries = (sql: Sql, dayId: number) =>
-  sql.query<EntryRow>(`select ${ENTRY} from meter_entry m join app_user u on u.id = m.entered_by where m.stock_day_id = $1 and ${LIVE} order by (m.kind = 'closing'), m.seq`, [dayId]);
+  sql.query<EntryRow>(`select ${ENTRY} from meter_entry m join app_user u on u.id = m.entered_by where m.stock_day_id = $1 and ${LIVE} order by (m.kind = 'closing'), date_trunc('minute', m.read_at), m.seq`, [dayId]);
 
-/** R5: a day opens with the last closing reading before it, or with the nozzle's starting reading */
+/** R1 and R5: a day opens with the last number each meter showed on the days before it, or with the nozzle's starting reading */
 export async function openingReadings(sql: Sql, day: string): Promise<Map<number, number>> {
   const rows = await sql.query<{ nozzleId: number; reading: number }>(
-    `select distinct on (m.nozzle_id) m.nozzle_id as "nozzleId", m.reading::float8 as reading
+    `select distinct on (m.nozzle_id) m.nozzle_id as "nozzleId", coalesce(m.new_reading, m.reading)::float8 as reading
      from meter_entry m left join stock_day d on d.id = m.stock_day_id
-     where m.kind in ('start', 'closing') and ${LIVE} and (d.day is null or d.day < $1) order by m.nozzle_id, d.day desc nulls last`, [day]);
+     where m.kind <> 'test' and ${LIVE} and (d.day is null or d.day < $1)
+     order by m.nozzle_id, d.day desc nulls last, (m.kind = 'closing') desc, date_trunc('minute', m.read_at) desc, m.seq desc`, [day]);
   return new Map(rows.map((r) => [r.nozzleId, r.reading]));
 }
 
@@ -38,14 +43,32 @@ export async function usualDaily(sql: Sql, nozzle: Nozzle, averageDays: number):
   return tank.normalDaily / Math.max(1, nozzles.filter((n) => sameFuel.includes(n.tankId) && !n.offFrom).length);
 }
 
-export type NozzleState = { nozzle: Nozzle; floor: number; closing: EntryRow | null; entries: EntryRow[]; opening: number };
+export type NozzleState = {
+  nozzle: Nozzle; opening: number; entries: EntryRow[];
+  /** Only for a pump without shifts: the reading at the close */
+  closing: EntryRow | null;
+  /** The last number the meter showed, without a closing reading and with it */
+  floor: number; last: number;
+  /** The shifts of this nozzle's pump on this day, and the ones that have readings */
+  shifts: DayShift[]; read: Set<number>;
+  /** R14: every shift has its readings or is marked, so the last number is the closing reading */
+  complete: boolean;
+  /** Nothing more can be read on this day. A shift that was missed can still wait for the manager to mark it. */
+  finished: boolean;
+};
 
 /** Where every nozzle in use stands on a day */
 export async function nozzleStates(sql: Sql, day: Day): Promise<NozzleState[]> {
-  const [entries, openings, nozzles] = [await dayEntries(sql, day.id), await openingReadings(sql, day.day), await listNozzles(sql)];
+  const [entries, openings, nozzles, shifts] = [await dayEntries(sql, day.id), await openingReadings(sql, day.day), await listNozzles(sql), await dayShifts(sql, day)];
+  const read = new Set(entries.flatMap((e) => e.pumpShiftId ?? []));
   return nozzles.filter((n) => inUse(n, day.day) && openings.has(n.id)).map((nozzle) => {
     const mine = entries.filter((e) => e.nozzleId === nozzle.id), opening = openings.get(nozzle.id)!;
-    return { nozzle, opening, entries: mine, closing: mine.find((e) => e.kind === 'closing') ?? null, floor: runMeter(opening, mine.filter((e) => e.kind !== 'closing')).floor };
+    const closing = mine.find((e) => e.kind === 'closing') ?? null, turns = shifts.filter((s) => s.pumpId === nozzle.pumpId), settled = (s: DayShift) => read.has(s.id) || !!s.mark;
+    return {
+      nozzle, opening, entries: mine, closing, floor: runMeter(opening, mine.filter((e) => e.kind !== 'closing')).floor, last: runMeter(opening, mine).floor, shifts: turns, read,
+      complete: !!closing || (turns.length > 0 && turns.every(settled)),
+      finished: !!closing || (turns.length > 0 && turns.every((s, i) => settled(s) || turns.slice(i + 1).some((x) => read.has(x.id)))),
+    };
   });
 }
 
@@ -57,8 +80,8 @@ export async function checkReading(sql: Sql, s: NozzleState, typed: unknown, ave
   if (!String(typed ?? '').trim()) return { ...base, error: 'Enter this reading.' };
   if (value == null) return { ...base, error: 'Use numbers only.' };
   if (value < floor) {
-    const atDelivery = s.entries.some((e) => e.kind === 'delivery') && floor > s.opening;
-    return { ...base, error: atDelivery ? `Lower than the reading at the delivery, ${reading(floor)}. Check the meter. If that reading was wrong, ask the manager to correct it.` : 'Lower than the last reading. Check the meter.' };
+    const last = s.entries.filter((e) => e.kind !== 'closing' && e.kind !== 'test').at(-1)?.kind, at = last === 'delivery' ? 'the delivery' : last === 'shift' ? 'the end of the last shift' : null;
+    return { ...base, error: at ? `Lower than the reading at ${at}, ${reading(floor)}. Check the meter. If that reading was wrong, ask the manager to correct it.` : 'Lower than the last reading. Check the meter.' };
   }
   const rest = s.entries.filter((e) => e.kind !== 'closing');
   const sold = runMeter(s.opening, [...rest, { kind: 'closing', reading: value, newReading: null, testLitres: null }]).sold;
@@ -70,11 +93,12 @@ async function pumpStates(ctx: Ctx, pumpId: number) {
   const day = await needOpenDay(ctx.sql);
   if (day.day > dayOf(ctx.now)) throw new RuleError(`Closing readings for ${plainDay(day.day)} can be entered on that day.`);
   const states = (await nozzleStates(ctx.sql, day)).filter((s) => s.nozzle.pumpId === pumpId && !s.closing);
+  if (states[0]?.shifts.length) throw new RuleError('This pump is read at the end of each shift.');
   if (!states.length) throw new RuleError('This pump’s readings are already saved. If one is wrong, tell the manager.');
   return { day, states };
 }
 
-/** R1, R6, R8. The person sees each reading once more before it is saved, because C2 makes it final. */
+/** R6 and R8, for a pump without shifts. The person sees each reading once more before it is saved, because C2 makes it final. */
 export async function checkClosing(ctx: Ctx, pumpId: number, typed: Record<string, unknown>): Promise<ReadingCheck[]> {
   need(ctx, 'enterReadings');
   const { states } = await pumpStates(ctx, pumpId), { averageDays, unusualFactor } = await getSettings(ctx.sql);
@@ -122,25 +146,25 @@ export async function replaceReading(ctx: Ctx, entryId: number, value: number, r
   // The old row steps aside first, because only one closing reading may be live
   await ctx.sql.query('update meter_entry set replaced_by_id = id where id = $1', [old.id]);
   const [{ id }] = await ctx.sql.query<{ id: number }>(
-    `insert into meter_entry (seq, nozzle_id, stock_day_id, kind, reading, new_reading, delivery_id, read_at, note, entered_by, entered_at, change_reason)
-     select seq, nozzle_id, stock_day_id, kind, $2, new_reading, delivery_id, read_at, note, $3, $4, $5 from meter_entry where id = $1 returning id`,
+    `insert into meter_entry (seq, nozzle_id, stock_day_id, kind, reading, new_reading, delivery_id, pump_shift_id, read_at, note, entered_by, entered_at, change_reason)
+     select seq, nozzle_id, stock_day_id, kind, $2, new_reading, delivery_id, pump_shift_id, read_at, note, $3, $4, $5 from meter_entry where id = $1 returning id`,
     [old.id, value, ctx.user.id, ctx.now, reason]);
   await ctx.sql.query('update meter_entry set replaced_by_id = $2 where id = $1', [old.id, id]);
   await checkRuns(ctx.sql, old.nozzleId, await daysFrom(ctx.sql, old.stockDayId!));
   return { id, old };
 }
 
-/** C2 and C10: a typing mistake in a closing or delivery reading, only until the day is closed */
+/** C2 and C10: a typing mistake in a closing, delivery or shift reading, only until the day is closed */
 export async function correctReading(ctx: Ctx, entryId: number, typed: unknown, why: unknown) {
   need(ctx, 'correctOpenDay');
   const value = parseNumber(typed);
   if (value == null) throw new RuleError('Enter the reading on the meter.', { value: 'Enter the reading on the meter.' });
   const reason = text(why, 'reason', 'Write what went wrong.'), entry = await findEntry(ctx.sql, entryId);
-  if (!entry || (entry.kind !== 'closing' && entry.kind !== 'delivery')) throw new RuleError('This reading can’t be corrected here.');
+  if (!entry || !['closing', 'delivery', 'shift'].includes(entry.kind)) throw new RuleError('This reading can’t be corrected here.');
   if (entry.closedAt) throw new RuleError('This day is closed, so the reading is final.');
   const { id, old } = await replaceReading(ctx, entryId, value, reason);
   const n = (await listNozzles(ctx.sql)).find((x) => x.id === old.nozzleId)!;
-  await audit(ctx, { action: 'reading corrected', subject: 'meter_entry', id, old: old.reading, new: value, reason, summary: `${n.label}, ${n.fuel}, ${plainDay(entry.day)}${old.kind === 'delivery' ? ', at the delivery' : ''}: ${reading(old.reading!)} to ${reading(value)}` });
+  await audit(ctx, { action: 'reading corrected', subject: 'meter_entry', id, old: old.reading, new: value, reason, summary: `${n.label}, ${n.fuel}, ${plainDay(entry.day)}${old.kind === 'delivery' ? ', at the delivery' : old.kind === 'shift' ? ', at the end of a shift' : ''}: ${reading(old.reading!)} to ${reading(value)}` });
 }
 
 export const METER_EVENTS = { test: 'Meter test', replaced: 'Meter replaced', reset: 'Meter reset', rolled_over: 'Meter passed its highest number' } as const;

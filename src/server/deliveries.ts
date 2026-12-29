@@ -2,12 +2,12 @@ import { litres as show, parseNumber, reading, round2 } from '@/domain/numbers';
 import { safeFill } from '@/domain/lowstock';
 import { runMeter } from '@/domain/meters';
 import { can } from '@/domain/roles';
-import { fromLocalInput, plainDay } from '@/domain/time';
+import { at, clock, fromLocalInput, plainDay, timeOf } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, text, type Ctx } from './context';
 import { getSettings } from './settings';
 import { dayAfter, lastClosedDay, listFuels, listTanks, needOpenDay, tankInUse, type Day, type Tank } from './station';
-import { checkReading, nozzleStates, type NozzleState } from './readings';
+import { checkReading, nozzleStates, type EntryRow, type NozzleState } from './readings';
 import { currentStock, updateAlerts } from './stock';
 
 export type Delivery = {
@@ -56,22 +56,25 @@ type Arrival = {
 };
 
 /** D9: the meters read before unloading show how much was sold since the last reading, and so whether the fuel fits */
-async function readArrival(ctx: Ctx, tankId: number, typed: Record<string, unknown>, litres: number | null): Promise<Arrival> {
+async function readArrival(ctx: Ctx, tankId: number, typed: Record<string, unknown>, litres: number | null, arrivedAt: Date): Promise<Arrival> {
   const first = await needOpenDay(ctx.sql), tank = (await listTanks(ctx.sql)).find((t) => t.id === tankId && tankInUse(t, first.day));
   if (!tank) throw new RuleError('Choose a tank.', { tankId: 'Choose a tank.' });
-  const { averageDays, unusualFactor } = await getSettings(ctx.sql);
+  const { averageDays, unusualFactor, closingTime } = await getSettings(ctx.sql);
   let day = first, states = (await nozzleStates(ctx.sql, first)).filter((s) => s.nozzle.tankId === tankId);
-  const value = (s: NozzleState) => parseNumber(typed[`nozzle-${s.nozzle.id}`]);
-  // Once tonight's closing readings are in, a truck whose readings are not below them came after the close
-  if (states.length && states.every((s) => s.closing) && states.every((s) => value(s) == null || value(s)! >= s.closing!.reading!)) {
+  // Once the day's last readings are in, a truck that comes after the closing time belongs to the next day
+  if (states.length && states.every((s) => s.finished) && arrivedAt >= at(first.day, closingTime)) {
     day = await dayAfter(ctx, first);
     states = (await nozzleStates(ctx.sql, day)).filter((s) => s.nozzle.tankId === tankId);
   }
-  const readings: Arrival['readings'] = [];
-  for (const state of states) {
+  // A delivery typed in late goes before the shift readings, or any others, that came after the truck
+  const minute = (d: Date) => Math.floor(d.getTime() / 60_000), readings: Arrival['readings'] = [];
+  for (const s of states) {
+    const isLater = (e: EntryRow) => e.kind !== 'closing' && minute(e.readAt) > minute(arrivedAt), next = s.entries.find((e) => isLater(e) && e.reading != null);
+    const entries = s.entries.filter((e) => !isLater(e)), state: NozzleState = { ...s, entries, floor: runMeter(s.opening, entries.filter((e) => e.kind !== 'closing')).floor };
     const c = await checkReading(ctx.sql, state, typed[`nozzle-${state.nozzle.id}`], averageDays, unusualFactor);
-    const late = state.closing && c.value != null && c.value > state.closing.reading!;
-    readings.push({ state, value: c.value, last: state.floor, error: late ? 'Higher than tonight’s closing reading. Check the meter.' : c.error, warn: c.warn });
+    const over = (e: EntryRow | null | undefined) => !!e && c.value != null && c.value > e.reading!;
+    const error = over(next) ? `Higher than the next reading, ${reading(next!.reading!)} at ${clock(timeOf(next!.readAt))}. Check the meter and the time the truck arrived.` : over(state.closing) ? 'Higher than tonight’s closing reading. Check the meter.' : c.error;
+    readings.push({ state, value: c.value, last: state.floor, error, warn: c.warn });
   }
   const want = litres ?? tank.orderLitres;
   if (readings.some((r) => r.error)) return { tank, day, readings, sold: null, holds: null, litres: want, short: null };
@@ -103,7 +106,7 @@ export type ArrivalView = { readings: { nozzleId: number; label: string; last: n
 /** D4 and L6 before unloading. An operator learns only whether the fuel fits (P2). */
 export async function checkArrival(ctx: Ctx, input: Record<string, unknown>): Promise<ArrivalView> {
   need(ctx, 'enterDelivery');
-  const a = await readArrival(ctx, Number(input.tankId), input, parseNumber(input.litres) || null), blank = (nozzleId: number) => !String(input[`nozzle-${nozzleId}`] ?? '').trim();
+  const a = await readArrival(ctx, Number(input.tankId), input, parseNumber(input.litres) || null, fromLocalInput(input.arrivedAt) ?? ctx.now), blank = (nozzleId: number) => !String(input[`nozzle-${nozzleId}`] ?? '').trim();
   const readings = a.readings.map((r) => ({ nozzleId: r.state.nozzle.id, label: r.state.nozzle.label, last: r.last, error: blank(r.state.nozzle.id) ? '' : r.error, warn: r.warn }));
   if (a.short == null || a.holds == null) return { readings, fits: null, message: '' };
   const fits = a.short <= 0, want = `${show(a.litres)} L`;
@@ -148,7 +151,7 @@ export async function enterDelivery(ctx: Ctx, input: Record<string, unknown>): P
   const cost = confirms ? parseNumber(input.cost) : null;
   if (confirms && !cost) f.errors.cost = 'Enter the cost per litre.';
   const forgotten = !!arrivedAt && (await cameBeforeClose(ctx.sql, arrivedAt));
-  const a = !Number(input.tankId) ? null : forgotten ? await forgottenArrival(ctx, Number(input.tankId)) : await readArrival(ctx, Number(input.tankId), input, f.litres || null);
+  const a = !Number(input.tankId) ? null : forgotten ? await forgottenArrival(ctx, Number(input.tankId)) : await readArrival(ctx, Number(input.tankId), input, f.litres || null, arrivedAt ?? ctx.now);
   if (!a) f.errors.tankId = 'Choose a tank.';
   if (a && fuel && a.tank.fuelId !== fuel.id) f.errors.tankId = `${a.tank.name} holds ${a.tank.fuel}. ${fuel.name} can’t go into it.`;
   for (const r of a?.readings ?? []) if (r.error) f.errors[`nozzle-${r.state.nozzle.id}`] = r.error;
@@ -227,7 +230,7 @@ export async function arrivalNozzles(ctx: Ctx) {
   const first = await needOpenDay(ctx.sql), states = await nozzleStates(ctx.sql, first);
   return (await listTanks(ctx.sql)).filter((t) => tankInUse(t, first.day)).map((t) => ({
     id: t.id, name: t.name, fuelId: t.fuelId, fuel: t.fuel, orderLitres: t.orderLitres,
-    nozzles: states.filter((s) => s.nozzle.tankId === t.id).map((s) => ({ id: s.nozzle.id, label: s.nozzle.label, last: s.closing?.reading ?? s.floor })),
+    nozzles: states.filter((s) => s.nozzle.tankId === t.id).map((s) => ({ id: s.nozzle.id, label: s.nozzle.label, last: s.last })),
   }));
 }
 

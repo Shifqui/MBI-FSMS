@@ -1,12 +1,13 @@
 import { litres, reading } from '@/domain/numbers';
 import { addDays, dayOf, longDay, plainDay } from '@/domain/time';
 import { listHolidays } from '@/server/settings';
+import { hours, shiftsFrom, type Shift } from '@/server/shifts';
 import { listFuels, listNozzles, listTanks, openDay, type Fuel, type Tank } from '@/server/station';
 import { openingReadings } from '@/server/readings';
 import { hasClosedDay, waitingCorrections } from '@/server/corrections';
 import { Field, Form } from '@/ui/form';
 import { Code, Fold } from '@/ui/parts';
-import { addHolidayAction, addNozzleAction, addPumpAction, askCorrectionAction, correctStartReadingAction, removeHolidayAction, saveFuelAction, saveTankAction, startStationAction, switchOffAction } from '../../actions';
+import { addHolidayAction, addNozzleAction, addPumpAction, askCorrectionAction, correctStartReadingAction, removeHolidayAction, saveFuelAction, saveTankAction, setShiftsAction, startStationAction, switchOffAction } from '../../actions';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Setup' };
@@ -27,6 +28,12 @@ const FuelFields = ({ f }: { f?: Fuel }) => (
     <Field label="One order, litres" name="orderLitres" numeric value={f?.orderLitres} /><Field label="Sold on a normal day, litres" name="normalDaily" numeric value={f?.normalDaily} />
   </div>
 );
+const ShiftFields = ({ shifts, from }: { shifts: Shift[]; from: string | null }) => (
+  <>
+    {from && <div className="fields"><Field label="From" name="from" type="date" value={from} /></div>}
+    {[1, 2, 3, 4].map((i) => <div key={i} className="fields"><Field label={`Shift ${i} starts`} name={`starts-${i}`} type="time" value={shifts[i - 1]?.starts} /><Field label="Ends" name={`ends-${i}`} type="time" value={shifts[i - 1]?.ends} /></div>)}
+  </>
+);
 const Switch = ({ kind, id, off }: { kind: 'tank' | 'nozzle'; id: number; off: boolean }) => (
   <Fold title={off ? 'Switch on' : 'Switch off'} look="link">
     <p>{off ? 'It comes back with its last figures.' : 'It is still read and closed for the open day, and left out from the next day. Its records stay.'}</p>
@@ -36,7 +43,8 @@ const Switch = ({ kind, id, off }: { kind: 'tank' | 'nozzle'; id: number; off: b
 
 export default async function Setup() {
   const ctx = await pageCtx('setUp'), { sql, now } = ctx, day = await openDay(sql), today = dayOf(now), started = !!day, isOwner = ctx.user.role === 'owner';
-  const tanks = await listTanks(sql), nozzles = await listNozzles(sql), fuels = await listFuels(sql), pumps = await sql.query<{ id: number; name: string }>('select id, name from pump order by id'), holidays = await listHolidays(sql, today);
+  const tanks = await listTanks(sql), nozzles = await listNozzles(sql), fuels = await listFuels(sql), pumps = await sql.query<{ id: number; name: string }>('select id, name from pump order by id'), holidays = await listHolidays(sql, today), shifts = await shiftsFrom(sql, day?.day ?? today);
+  const newest = (pumpId: number) => shifts.filter((s) => s.pumpId === pumpId && !s.offFrom);
   const closed = await hasClosedDay(sql), starts = started ? await openingReadings(sql, '0001-01-01') : new Map<number, number>(), asked = await waitingCorrections(ctx);
   const startIds = new Map((await sql.query<{ id: number; tankId: number }>('select id, tank_id as "tankId" from tank_start where replaced_by_id is null')).map((r) => [r.tankId, r.id]));
   return (
@@ -94,6 +102,20 @@ export default async function Setup() {
             {started && <Field label="Number on its meter now" name="start" numeric />}
           </div></Form></Fold>
         </div>
+      </section>
+
+      <section className="card">
+        <h2>Shift times</h2>
+        <p>The meters of a pump are read when each of its shifts ends. The last reading of the day is its closing reading. A pump without shifts is read once, at the close.</p>
+        <ul className="list">{pumps.filter((p) => nozzles.some((n) => n.pumpId === p.id)).map((p) => (
+          <li key={p.id}>
+            <div className="line"><b>{p.name}</b><span>{shifts.some((s) => s.pumpId === p.id) ? shifts.filter((s) => s.pumpId === p.id).map((s) => <span key={s.id}>{hours(s)}{s.from && day && s.from > day.day && <span className="quiet">, from {plainDay(s.from)}</span>}{s.offFrom && <span className="quiet">, until {plainDay(addDays(s.offFrom, -1))}</span>}<br /></span>) : 'No shifts'}</span></div>
+            <Fold title="Change the times" look="link">
+              <p>Leave a shift empty to take it out.{day && ' Days that are closed keep their shifts.'}</p>
+              <Form action={setShiftsAction} hidden={{ pumpId: p.id }} submit="Save shift times"><ShiftFields shifts={newest(p.id)} from={day ? (day.day > today ? day.day : addDays(today, 1)) : null} /></Form>
+            </Fold>
+          </li>
+        ))}</ul>
       </section>
 
       <section className="card">
