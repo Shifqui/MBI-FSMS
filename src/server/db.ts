@@ -15,6 +15,8 @@ export interface Db extends Sql {
 export async function openPostgres(url: string): Promise<Db> {
   const { default: pg } = await import('pg');
   const pool = new pg.Pool({ connectionString: url, max: 5 });
+  // The server may drop a connection nobody is using, for example when an online database goes to sleep. The pool opens a new one.
+  pool.on('error', (error) => console.warn('A database connection was dropped while idle:', error.message));
   return {
     query: async <T>(text: string, params?: unknown[]) => (await pool.query(text, params)).rows as T[],
     script: async (text) => { await pool.query(text); },
