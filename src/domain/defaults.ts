@@ -45,7 +45,7 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   },
   average_days: {
     label: 'Days used for average sales', help: 'Until this many days are closed, the normal daily sales of each fuel are used instead.',
-    rule: 'L3', status: 'Open', kind: 'whole', unit: 'days', min: 1, max: 60, value: '7',
+    rule: 'L3', status: 'Confirmed', kind: 'whole', unit: 'days', min: 1, max: 60, value: '7',
   },
   delivery_lead_days: {
     label: 'Days from order to delivery', help: 'Sundays and holidays do not count.',
@@ -65,7 +65,7 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   },
   closed_meter_corrections: {
     label: 'Correct a meter reading after the day is closed', help: 'When this is on, the manager can ask and the owner approves. When it is off, a closed reading is final.',
-    rule: 'C11', status: 'Open', kind: 'switch', value: 'off',
+    rule: 'C11', status: 'Confirmed', kind: 'switch', value: 'on',
   },
 };
 
@@ -88,5 +88,8 @@ export const PUMPS = [
   { name: 'Pump 2', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 1' }] },
   { name: 'Pump 3', nozzles: [{ name: 'Nozzle 1', tank: 'Tank 2' }] },
 ];
+
+/** D11: filled in on the delivery form, where it can still be changed */
+export const SUPPLIER = 'Sinopec';
 
 export const ADJUSTMENT_KINDS = ['Spill', 'Tank cleaning', 'Other'];

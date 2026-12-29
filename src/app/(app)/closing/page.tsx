@@ -3,9 +3,9 @@ import { exactLitres, litres, reading, signedLitres } from '@/domain/numbers';
 import { runMeter } from '@/domain/meters';
 import { clock, dayOf, moment, plainDay, shortDay, timeOf } from '@/domain/time';
 import { closingBlockers, dailyResults } from '@/server/closing';
-import { dayDips, METER_EVENTS, nozzleStates } from '@/server/readings';
+import { dayDips, METER_EVENTS, nozzleStates, type NozzleState } from '@/server/readings';
 import { getSettings } from '@/server/settings';
-import { lastClosedDay, openDay } from '@/server/station';
+import { closedDays, openDay } from '@/server/station';
 import { currentStock } from '@/server/stock';
 import { Approvals } from '@/ui/approvals';
 import { Field, Form } from '@/ui/form';
@@ -15,13 +15,27 @@ import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Closing' };
 
+/** How many closed days are offered for a meter correction (C11). A mistake usually shows at the next morning's check. */
+const CORRECTION_DAYS = 7;
+
+function ClosedReadings({ states, isOwner }: { states: NozzleState[]; isOwner: boolean }) {
+  return (
+    <ul className="list">{states.filter((s) => s.closing).map((s) => (
+      <li key={s.nozzle.id}><div className="line"><span><b>{s.nozzle.label}</b><br /><span className="quiet">{s.nozzle.fuel}</span></span><b>{reading(s.closing!.reading!)}</b></div>
+        <Fold title={isOwner ? 'Correct' : 'Ask for a correction'} look="link"><Form action={askCorrectionAction} hidden={{ id: s.closing!.id, kind: 'closing_reading' }} submit={isOwner ? 'Save correction' : 'Send to the owner'}><div className="fields"><Field label="Reading on the meter" name="value" numeric /><Field label="What went wrong" name="reason" /></div></Form></Fold>
+      </li>
+    ))}</ul>
+  );
+}
+
 export default async function Closing() {
   const ctx = await pageCtx('closeDay'), day = await openDay(ctx.sql);
   if (!day) return <><h1>Closing</h1><p className="card">Enter the starting figures on the Setup page first.</p></>;
   const settings = await getSettings(ctx.sql), states = await nozzleStates(ctx.sql, day), blockers = await closingBlockers(ctx, day), stock = await currentStock(ctx.sql), dips = await dayDips(ctx.sql, day.id);
-  const today = dayOf(ctx.now), last = await lastClosedDay(ctx.sql), missing = states.some((s) => !s.closing), isOwner = ctx.user.role === 'owner';
-  const early = day.day === today && timeOf(ctx.now) < settings.closingTime, results = last ? await dailyResults(ctx, 14) : [];
-  const closedReadings = last && settings.closedMeterCorrections ? (await nozzleStates(ctx.sql, last)).filter((s) => s.closing) : [];
+  const today = dayOf(ctx.now), closed = await closedDays(ctx.sql, CORRECTION_DAYS), missing = states.some((s) => !s.closing), isOwner = ctx.user.role === 'owner';
+  const early = day.day === today && timeOf(ctx.now) < settings.closingTime, results = closed.length ? await dailyResults(ctx, 14) : [];
+  const correctable: { day: string; states: NozzleState[] }[] = [];
+  if (settings.closedMeterCorrections) for (const d of closed) correctable.push({ day: d.day, states: await nozzleStates(ctx.sql, d) });
   return (
     <>
       <h1>Close {shortDay(day.day)}</h1>
@@ -89,13 +103,13 @@ export default async function Closing() {
         </div>
       </section>
 
-      {closedReadings.length > 0 && <section className="card">
-        <h2>Closed readings, {plainDay(last!.day)}</h2>
-        <ul className="list">{closedReadings.map((s) => (
-          <li key={s.nozzle.id}><div className="line"><span><b>{s.nozzle.label}</b><br /><span className="quiet">{s.nozzle.fuel}</span></span><b>{reading(s.closing!.reading!)}</b></div>
-            <Fold title={isOwner ? 'Correct' : 'Ask for a correction'} look="link"><Form action={askCorrectionAction} hidden={{ id: s.closing!.id, kind: 'closing_reading' }} submit={isOwner ? 'Save correction' : 'Send to the owner'}><div className="fields"><Field label="Reading on the meter" name="value" numeric /><Field label="What went wrong" name="reason" /></div></Form></Fold>
-          </li>
-        ))}</ul>
+      {correctable.length > 0 && <section className="card">
+        <h2>Closed readings, {plainDay(correctable[0].day)}</h2>
+        <p className="quiet">{isOwner ? 'A correction here changes the stock of that day and every day after it.' : 'Found a typing mistake? Ask here, and the owner approves it.'} The old reading stays on record.</p>
+        <ClosedReadings states={correctable[0].states} isOwner={isOwner} />
+        {correctable.length > 1 && <div className="folds">{correctable.slice(1).map((d) => (
+          <Fold key={d.day} title={plainDay(d.day)} look="link"><ClosedReadings states={d.states} isOwner={isOwner} /></Fold>
+        ))}</div>}
       </section>}
 
       <section className="card">

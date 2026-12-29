@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { checkArrivalAction, enterDeliveryAction } from '@/app/actions';
+import { SUPPLIER } from '@/domain/defaults';
 import { reading } from '@/domain/numbers';
 import type { ArrivalView } from '@/server/deliveries';
 import { Field, Form } from './form';
@@ -48,7 +49,7 @@ export function DeliveryForm({ tanks, fuels, now, lastClose, withCost, tankId }:
       <h3>From the invoice</h3>
       <div className="fields">
         <Field label="Litres on the invoice" name="litres" numeric onChange={set('litres')} />
-        <Field label="Supplier" name="supplier" />
+        <Field label="Supplier" name="supplier" value={SUPPLIER} />
         <Field label="Invoice number" name="invoiceNo" />
         <Field label="Tanker number" name="tankerNo" />
         <Field label="Driver" name="driver" />
