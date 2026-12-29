@@ -246,15 +246,28 @@ describe('corrections after the day is closed', () => {
     expect(await books()).toEqual([5500, 6500]);
   });
 
-  it('leaves closed meter readings alone unless the owner turns that on (C11)', async () => {
+  it('corrects a closed meter reading when the owner approves, and keeps the old one (C11, C1)', async () => {
     const [{ id }] = await w.db.query<{ id: number }>('select id from meter_entry where nozzle_id = 1 and reading = 1500');
-    const ask = () => w.as(w.owner, (c) => askCorrection(c, { kind: 'closing_reading', subjectId: id, value: '1600', reason: 'Typed wrong' }));
-    expect((await refused(ask())).message).toContain('final');
-    await refused(w.as(w.manager, (c) => changeSetting(c, 'closed_meter_corrections', null, 'on')));
-    await w.as(w.owner, (c) => changeSetting(c, 'closed_meter_corrections', null, 'on'));
-    await ask();
+    const ask = { kind: 'closing_reading' as const, subjectId: id, value: '1600', reason: 'Typed wrong' };
+    await refused(w.as(w.operator, (c) => askCorrection(c, ask)));
+    expect(await w.as(w.manager, (c) => askCorrection(c, ask))).toEqual({ waiting: true });
+    expect(await books()).toEqual([6000, 7000]);
+    const [asked] = await w.as(w.owner, (c) => waitingCorrections(c));
+    await refused(w.as(w.manager, (c) => decideCorrection(c, asked.id, true)));
+    await w.as(w.owner, (c) => decideCorrection(c, asked.id, true));
     // 100 L more sold on the 1st, and 100 L less on the 2nd
     expect(await books()).toEqual([6000, 6900]);
+    expect(await w.db.query(`select reading::float8 as reading, replaced_by_id is null as live from meter_entry where nozzle_id = 1 and kind = 'closing' and stock_day_id = (select stock_day_id from meter_entry where id = $1) order by id`, [id]))
+      .toEqual([{ reading: 1500, live: false }, { reading: 1600, live: true }]);
+  });
+
+  it('refuses a closed meter reading that does not fit the next day, and all of them when the owner turns this off (C11)', async () => {
+    const [{ id }] = await w.db.query<{ id: number }>('select id from meter_entry where nozzle_id = 1 and reading = 1500');
+    const ask = (value: string) => w.as(w.owner, (c) => askCorrection(c, { kind: 'closing_reading', subjectId: id, value, reason: 'Typed wrong' }));
+    await refused(ask('999999'));
+    expect(await books()).toEqual([6000, 7000]);
+    await w.as(w.owner, (c) => changeSetting(c, 'closed_meter_corrections', null, 'off'));
+    expect((await refused(ask('1600'))).message).toContain('final');
   });
 });
 

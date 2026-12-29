@@ -38,7 +38,9 @@ export const tankInUse = (t: Tank, day: string) => inUse(t, day) && t.startAsOf 
 
 const DAY = 'id, day::text as day, closed_at as "closedAt"';
 export const openDay = (sql: Sql) => one(sql.query<Day>(`select ${DAY} from stock_day where closed_at is null order by day limit 1`));
-export const lastClosedDay = (sql: Sql) => one(sql.query<Day>(`select ${DAY} from stock_day where closed_at is not null order by day desc limit 1`));
+/** Closed days, the latest first */
+export const closedDays = (sql: Sql, count: number) => sql.query<Day>(`select ${DAY} from stock_day where closed_at is not null order by day desc limit $1`, [count]);
+export const lastClosedDay = (sql: Sql) => one(closedDays(sql, 1));
 
 export async function needOpenDay(sql: Sql): Promise<Day> {
   const day = await openDay(sql);
