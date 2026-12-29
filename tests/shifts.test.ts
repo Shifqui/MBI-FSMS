@@ -71,7 +71,7 @@ describe('shift readings', () => {
     expect((await refused(read(3, [3400]))).message).toContain('A later shift');
     w.clock(D1, '21:35');
     await read(2, [1500, 2250]);
-    expect((await refused(close(w))).message).toBe('Shift readings are missing for Pump 2, 7:00 AM to 11:00 AM; Pump 3, 7:00 AM to 11:00 AM; Pump 3, 4:00 PM to 8:30 PM.');
+    expect((await refused(close(w))).message).toBe('Shift readings are not in yet for Pump 2, 7:00 AM to 11:00 AM; Pump 3, 7:00 AM to 11:00 AM; Pump 3, 4:00 PM to 8:30 PM.');
     await refused(w.as(w.operator, (c) => markShift(c, 3, { why: 'not_read' })));
     expect((await refused(w.as(w.manager, (c) => markShift(c, 3, {})))).fields.why).toBeTruthy();
     await w.as(w.manager, (c) => markShift(c, 3, { why: 'not_read', note: 'Forgotten' }));
@@ -79,7 +79,7 @@ describe('shift readings', () => {
     await w.as(w.manager, (c) => markShift(c, 6, { why: 'not_worked' }));
     expect((await refused(read(5, [4100]))).message).toContain('having no readings');
     await w.as(w.manager, (c) => unmarkShift(c, 6));
-    expect(await closingBlockers(manager(), await today())).toEqual(['Shift readings are missing for Pump 3, 4:00 PM to 8:30 PM.']);
+    expect(await closingBlockers(manager(), await today())).toEqual(['Shift readings are not in yet for Pump 3, 4:00 PM to 8:30 PM.']);
     await w.as(w.manager, (c) => markShift(c, 6, { why: 'not_worked' }));
     const day = await today();
     await close(w);

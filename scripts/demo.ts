@@ -5,6 +5,7 @@ import { migrate, openFromEnv } from '@/server/db';
 import { change, type User } from '@/server/context';
 import { addUser, createFirstOwner, hasStation } from '@/server/users';
 import { listTanks, openDay, startStation } from '@/server/station';
+import { saveStart, saveWater } from '@/server/checks';
 import { saveShift } from '@/server/shift-readings';
 import { dayShifts } from '@/server/shifts';
 import { closeDay } from '@/server/closing';
@@ -70,12 +71,16 @@ for (let d = 1; d <= DAYS; d++) {
     }
   }
   for (const s of shifts) {
-    const minute = minutesOf(s.ends) + 5;
-    events.push({ minute, run: () => as(operator, (c) => saveShift(c, s.id, day, Object.fromEntries(Object.keys(meters).filter((n) => pumpOf[Number(n)] === s.pumpId).map((n) => [`nozzle-${n}`, meterAt(Number(n), minute)])))) });
+    // The second shift of Pump 1 starts when the first one ends, so its check comes just after those readings
+    const readingsAt = (minute: number) => Object.fromEntries(Object.keys(meters).filter((n) => pumpOf[Number(n)] === s.pumpId).map((n) => [`nozzle-${n}`, meterAt(Number(n), minute)]));
+    const start = minutesOf(s.starts), follows = shifts.some((x) => x.pumpId === s.pumpId && x.ends === s.starts), end = minutesOf(s.ends);
+    events.push({ minute: follows ? start + 3 : start - 5, run: () => as(operator, (c) => saveStart(c, s.id, day, readingsAt(start))) });
+    events.push({ minute: follows || !shifts.some((x) => x.pumpId === s.pumpId && x.starts === s.ends) ? end + 5 : end + 1, run: () => as(operator, (c) => saveShift(c, s.id, day, readingsAt(end))) });
   }
   for (const e of events.sort((a, b) => a.minute - b.minute)) { now = at(day, clockTime(e.minute)); await e.run(); }
   for (const n of Object.keys(meters).map(Number)) meters[n] = meterAt(n, 24 * 60);
   now = at(day, '22:05');
+  await as(manager, (c) => saveWater(c, { 'water-1': round1(random()), 'water-2': round1(random()) }));
   await as(manager, async (c) => closeDay(c, (await openDay(c.sql))!.id));
   const low = new Set((await openAlerts(db)).map((a) => a.tankId));
   for (const l of await tankLevels({ sql: db, now })) if (low.has(l.tank.id)) due[l.tank.id] ??= l.check.arrives;

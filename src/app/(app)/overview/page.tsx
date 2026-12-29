@@ -2,14 +2,16 @@ import Link from 'next/link';
 import { lasts } from '@/domain/lowstock';
 import { litres, rupees } from '@/domain/numbers';
 import { dayOf, longDay, plainDay } from '@/domain/time';
+import { countDifferences, latestWater } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
 import { latestCosts, sales, type Period } from '@/server/reports';
+import { getSettings } from '@/server/settings';
 import { listFuels, openDay } from '@/server/station';
 import { openAlerts, tankLevels } from '@/server/stock';
 import { Approvals } from '@/ui/approvals';
 import { Code, Facts, Gauge, Low, Table, Warning } from '@/ui/parts';
 import { SalesChart } from '@/ui/sales-chart';
-import { alertLevel, planText } from '@/ui/tank-card';
+import { alertLevel, planText, waterText } from '@/ui/tank-card';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Overview' };
@@ -19,6 +21,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
   if (!day) return <><h1>Station overview</h1><section className="card row"><span>Enter the litres in each tank and the number on each meter to start.</span><Link className="button primary" href="/setup">Open Setup</Link></section></>;
   const query = await searchParams, period: Period = query.period === 'month' ? 'month' : 'week', fuels = (await listFuels(ctx.sql)).filter((f) => f.active), fuelId = fuels.find((f) => f.id === Number(query.fuel))?.id ?? null;
   const levels = await tankLevels(ctx), alerts = await openAlerts(ctx.sql), costs = await latestCosts(ctx), sold = await sales(ctx, period, fuelId), waiting = (await openDeliveries(ctx)).filter((d) => d.status === 'waiting');
+  const { waterLimit } = await getSettings(ctx.sql), water = await latestWater(ctx.sql), wet = levels.flatMap((t) => { const text = waterText(water.find((x) => x.tankId === t.tank.id), waterLimit); return text ? [{ t, text }] : []; }), different = await countDifferences(ctx.sql);
   const low = levels.filter((t) => alertLevel(t, alerts)), odd = levels.filter((t) => t.odd), behind = day.day < dayOf(ctx.now), valued = levels.every((t) => costs.has(t.tank.id));
   const href = (p: Period, f: number | null) => `/overview?period=${p}${f ? `&fuel=${f}` : ''}`;
   return (
@@ -27,11 +30,13 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
       <Approvals ctx={ctx} />
       <section className="card">
         <h2>Needs attention</h2>
-        {!low.length && !odd.length && !waiting.length && !behind && <p>Nothing right now.</p>}
+        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && <p>Nothing right now.</p>}
         <ul className="list">
           {behind && <li><b>{plainDay(day.day)} is not closed yet</b><span>The figures below are only as fresh as the last readings.</span></li>}
           {low.map((t) => <li key={t.tank.id}><div className="title"><Low level={alertLevel(t, alerts)} /><h3>{t.tank.fuel}</h3></div><span>{litres(t.check.usable)} L of usable fuel left, {lasts(t.check.daysLeft)} of sales. {planText(t, alerts)} These are estimates, and the tank may hold less.</span></li>)}
           {odd.map((t) => <li key={`o${t.tank.id}`}><p className="warn"><Warning />The figures for {t.tank.fuel} can’t be right: about {litres(t.now)} L is {t.odd === 'over' ? 'more than the tank may hold' : 'below the dead stock'}.</p></li>)}
+          {different > 0 && <li><b>{different === 1 ? 'A meter' : `${different} meters`} did not show the last reading when a shift started</b><span>The manager corrects a typing mistake or writes down the cause. <Link href="/closing">Open Closing</Link></span></li>}
+          {wet.map(({ t, text }) => <li key={`w${t.tank.id}`}><p className="warn"><Warning />{t.tank.name}, {t.tank.fuel}: {text}</p></li>)}
           {waiting.map((d) => <li key={`d${d.id}`}><b>Delivery of {d.fuel} is waiting</b><span>{litres(d.litres)} L will count in stock when it is confirmed. <Link href="/deliveries">Open Deliveries</Link></span></li>)}
         </ul>
       </section>

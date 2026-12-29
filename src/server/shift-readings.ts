@@ -25,7 +25,7 @@ export function turnsOf(day: Day, states: NozzleState[], now: Date, closingTime:
     const mine = states.filter((s) => s.nozzle.pumpId === pumpId), { pump } = mine[0].nozzle, shifts = mine.every((s) => s.closing) ? [] : mine[0].shifts;
     const base = { pumpId, pump, fuels: mine.map((s) => s.nozzle.fuel).join(' and '), states: mine };
     const add = (shift: DayShift | null, ends: string, entry: EntryRow | undefined | null, missed: boolean) => turns.push({
-      ...base, shift, ends, name: shift ? `${pump}, ${hours(shift)}` : pump, read: entry ? { at: entry.readAt, by: entry.enteredBy } : null, due: now >= at(day.day, ends),
+      ...base, shift, ends, name: shift ? `${pump}, ${hours(shift)}` : pump, read: entry ? { at: entry.readAt, by: entry.changeReason ? `Corrected by ${entry.enteredBy}` : entry.enteredBy } : null, due: now >= at(day.day, ends),
       status: entry ? 'read' : shift?.mark ? 'marked' : missed ? 'missed' : now < at(day.day, shift?.starts ?? '00:00') ? 'later' : 'open',
     });
     if (!shifts.length) add(null, closingTime, mine.every((s) => s.closing) ? mine[0].closing : null, false);

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { exactLitres, litres, reading, signedLitres } from '@/domain/numbers';
 import { runMeter } from '@/domain/meters';
 import { clock, dayOf, moment, plainDay, shortDay, timeOf } from '@/domain/time';
+import { latestWater } from '@/server/checks';
 import { closingBlockers, dailyResults } from '@/server/closing';
 import { dayDips, METER_EVENTS, nozzleStates, type EntryRow, type NozzleState } from '@/server/readings';
 import { getSettings } from '@/server/settings';
@@ -10,9 +11,11 @@ import { hours, type DayShift } from '@/server/shifts';
 import { closedDays, listFuels, openDay, type Fuel } from '@/server/station';
 import { currentStock } from '@/server/stock';
 import { Approvals } from '@/ui/approvals';
+import { Differences } from '@/ui/differences';
+import { waterText } from '@/ui/tank-card';
 import { Field, Form } from '@/ui/form';
-import { Code, Facts, Fold, Table } from '@/ui/parts';
-import { askCorrectionAction, cancelMeterEventAction, cancelShiftAction, closeDayAction, correctReadingAction, markShiftAction, meterEventAction, unmarkShiftAction } from '../../actions';
+import { Code, Facts, Fold, Table, Warning } from '@/ui/parts';
+import { askCorrectionAction, cancelMeterEventAction, cancelShiftAction, closeDayAction, correctReadingAction, markShiftAction, meterEventAction, saveWaterAction, unmarkShiftAction } from '../../actions';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Closing' };
@@ -37,10 +40,10 @@ function ClosedReadings({ states, isOwner }: { states: NozzleState[]; isOwner: b
 }
 
 function ShiftTable({ sales, fuels }: { sales: ShiftSales[]; fuels: Fuel[] }) {
-  const status = (s: ShiftSales) => (s.fuels ? s.turn?.read?.by ?? '' : s.turn?.shift?.mark ? NO_READINGS[s.turn.shift.mark.why] : 'No readings');
+  const status = (s: ShiftSales) => (s.fuels ? s.turn?.read?.by ?? '' : s.turn?.shift?.mark ? NO_READINGS[s.turn.shift.mark.why] : s.turn?.status === 'missed' ? 'Missing' : 'Not in yet');
   return (
-    <Table head={['Pump', 'Shift', 'Read by', ...fuels.map((f) => `${f.name}, L`)]} numeric={fuels.map((_, i) => i + 3)} rows={sales.map((s, i) => ({
-      key: i, cells: [s.pump, <>{s.name}{s.joined && <span className="quiet"> and the shift before</span>}</>, status(s), ...fuels.map((f) => (s.fuels && f.id in s.fuels ? reading(s.fuels[f.id]) : ''))],
+    <Table head={['Shift', 'Read by', ...fuels.map((f) => `${f.name}, L`)]} numeric={fuels.map((_, i) => i + 2)} rows={sales.map((s, i) => ({
+      key: i, cells: [<span key="s" style={{ whiteSpace: 'nowrap' }}><b>{s.pump}</b><br />{s.name}{s.joined && <span className="quiet"><br />and the shift before</span>}</span>, status(s), ...fuels.map((f) => (s.fuels && f.id in s.fuels ? reading(s.fuels[f.id]) : ''))],
     }))} />
   );
 }
@@ -57,11 +60,13 @@ export default async function Closing() {
     recent.push({ day: d.day, states: then, sales: await shiftSales(ctx, turnsOf(d, then, ctx.now, settings.closingTime)) });
   }
   const correctable = settings.closedMeterCorrections ? recent : [], shared = fuels.filter((f) => [sales, ...recent.map((r) => r.sales)].flat().some((s) => s.fuels && f.id in s.fuels));
+  const water = await latestWater(ctx.sql), waterToday = stock.map((s) => ({ tank: s.tank, last: water.find((x) => x.tankId === s.tank.id) })), dry = waterToday.every((x) => x.last?.dayId === day.id);
   const unread = turns.filter((t) => t.shift && (t.status === 'missed' || (t.status === 'open' && t.due))), marked = turns.filter((t) => t.status === 'marked'), taken = turns.filter((t) => t.shift && t.status === 'read');
   return (
     <>
       <h1>Close {shortDay(day.day)}</h1>
       <Approvals ctx={ctx} />
+      <Differences ctx={ctx} />
       <section className="card">
         {blockers.length ? <>
           <h2>Not ready to close</h2>
@@ -76,6 +81,7 @@ export default async function Closing() {
         </> : <>
           <h2>{plainDay(day.day)} is ready to close</h2>
           <p>Check the meter readings first. {settings.closedMeterCorrections ? 'After the day is closed, only the owner can approve a correction.' : 'They can’t be corrected after the day is closed.'}</p>
+          {!dry && <p className="warn"><Warning />The water check for {plainDay(day.day)} is not in yet. Save it below before you close.</p>}
           {early && <p className="warn">It is {clock(timeOf(ctx.now))}. The day normally closes at {clock(settings.closingTime)}, and anything sold after this close counts for the next day.</p>}
           <Form action={closeDayAction} hidden={{ id: day.id }} submit={`Close ${plainDay(day.day)}`} />
         </>}
@@ -94,6 +100,13 @@ export default async function Closing() {
           </section>
         );
       })}</div>
+
+      <section className="card">
+        <h2>Water check</h2>
+        <p>Check the bottom of each tank with water-finding paste every night, at the close. Enter 0 when there is no water.</p>
+        {waterToday.map(({ tank, last }) => last && <p key={tank.id} className={waterText(last, settings.waterLimit) ? 'warn' : 'quiet'}>{waterText(last, settings.waterLimit) ? <><Warning />{tank.name}: {waterText(last, settings.waterLimit)}</> : `${tank.name}: ${last.depth} cm on ${plainDay(last.day)}, by ${last.by}`}</p>)}
+        {day.day <= today && <Fold title={dry ? 'Enter it again' : 'Enter the water depth'}><Form action={saveWaterAction} submit="Save water depth"><div className="fields">{waterToday.map(({ tank }) => <Field key={tank.id} label={`${tank.name}, ${tank.fuel}, cm`} name={`water-${tank.id}`} numeric />)}</div></Form></Fold>}
+      </section>
 
       <section className="card">
         <h2>Meter readings, {plainDay(day.day)}</h2>
@@ -135,7 +148,7 @@ export default async function Closing() {
         <h2>Sold in each shift</h2>
         {sales.length > 0 && <><h3>{plainDay(day.day)}</h3><ShiftTable sales={sales} fuels={shared} /></>}
         <div className="folds">
-          {taken.map((t) => <Fold key={`t${t.shift!.id}`} title={`Take out ${t.name}`} look="link"><Form action={cancelShiftAction} hidden={{ id: t.shift!.id }} submit="Take the readings out" look="danger"><p>For readings that were entered for the wrong shift. They stay on record.</p><Field label="What went wrong" name="reason" /></Form></Fold>)}
+          {taken.length > 0 && <Fold title="Take out the readings of a shift" look="link"><Form action={cancelShiftAction} submit="Take the readings out" look="danger"><p>For readings that were entered for the wrong shift. They stay on record.</p><div className="fields"><Field label="Shift" name="id" empty="Choose a shift" options={taken.map((t) => ({ value: t.shift!.id, text: t.name }))} /><Field label="What went wrong" name="reason" /></div></Form></Fold>}
           {marked.map((t) => <Form key={`m${t.shift!.id}`} action={unmarkShiftAction} hidden={{ id: t.shift!.id }} submit={`Ask for the readings of ${t.name} again`} look="link" className="" />)}
         </div>
         {recent.some((r) => r.sales.length > 0) && <div className="folds">{recent.filter((r) => r.sales.length > 0).map((r) => <Fold key={r.day} title={plainDay(r.day)} look="link"><ShiftTable sales={r.sales} fuels={shared} /></Fold>)}</div>}

@@ -43,7 +43,7 @@ const Switch = ({ kind, id, off }: { kind: 'tank' | 'nozzle'; id: number; off: b
 
 export default async function Setup() {
   const ctx = await pageCtx('setUp'), { sql, now } = ctx, day = await openDay(sql), today = dayOf(now), started = !!day, isOwner = ctx.user.role === 'owner';
-  const tanks = await listTanks(sql), nozzles = await listNozzles(sql), fuels = await listFuels(sql), pumps = await sql.query<{ id: number; name: string }>('select id, name from pump order by id'), holidays = await listHolidays(sql, today), shifts = await shiftsFrom(sql, day?.day ?? today);
+  const tanks = await listTanks(sql), nozzles = await listNozzles(sql), fuels = await listFuels(sql), pumps = await sql.query<{ id: number; name: string }>('select id, name from pump order by id'), holidays = await listHolidays(sql, today), shifts = (await shiftsFrom(sql, day?.day ?? today)).sort((a, b) => a.starts.localeCompare(b.starts));
   const newest = (pumpId: number) => shifts.filter((s) => s.pumpId === pumpId && !s.offFrom);
   const closed = await hasClosedDay(sql), starts = started ? await openingReadings(sql, '0001-01-01') : new Map<number, number>(), asked = await waitingCorrections(ctx);
   const startIds = new Map((await sql.query<{ id: number; tankId: number }>('select id, tank_id as "tankId" from tank_start where replaced_by_id is null')).map((r) => [r.tankId, r.id]));

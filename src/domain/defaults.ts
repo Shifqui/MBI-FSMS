@@ -14,6 +14,7 @@ export type SettingName =
   | 'very_low_days'
   | 'off_day_extra_days'
   | 'delivery_lead_days'
+  | 'water_limit_cm'
   | 'closed_meter_corrections';
 
 export type SettingSpec = {
@@ -33,15 +34,15 @@ export type SettingSpec = {
 export const SETTINGS: Record<SettingName, SettingSpec> = {
   low_days: {
     label: 'Low stock level', help: 'A tank is low with less than this many days of usable fuel.',
-    rule: 'L2, L9', status: 'Proposal', kind: 'number', unit: 'days', min: 0.5, max: 30, perFuel: true, value: '3',
+    rule: 'L2, L9', status: 'Confirmed', kind: 'number', unit: 'days', min: 0.5, max: 30, perFuel: true, value: '3',
   },
   very_low_days: {
     label: 'Very low level', help: 'Either tank is very low with less than this many days of usable fuel.',
-    rule: 'L10', status: 'Proposal', kind: 'number', unit: 'days', min: 0, max: 30, value: '1',
+    rule: 'L10', status: 'Confirmed', kind: 'number', unit: 'days', min: 0, max: 30, value: '1',
   },
   off_day_extra_days: {
     label: 'Extra before a Sunday or holiday', help: 'The low level goes up by this much for each day without deliveries before the truck can come.',
-    rule: 'L11', status: 'Proposal', kind: 'number', unit: 'days', min: 0, max: 5, value: '1',
+    rule: 'L11', status: 'Confirmed', kind: 'number', unit: 'days', min: 0, max: 5, value: '1',
   },
   average_days: {
     label: 'Days used for average sales', help: 'Until this many days are closed, the normal daily sales of each fuel are used instead.',
@@ -59,6 +60,10 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
     label: 'Unusual meter reading', help: 'A reading is checked with the person when it is more than this many times the nozzle’s usual day.',
     rule: 'R8', status: 'Confirmed', kind: 'number', unit: 'times', min: 1, max: 20, value: '3',
   },
+  water_limit_cm: {
+    label: 'Water in a tank', help: 'The manager and the owner see a warning when a tank has more water than this.',
+    rule: 'R11', status: 'Confirmed', kind: 'number', unit: 'cm', min: 0, max: 50, value: '2.5',
+  },
   closing_time: {
     label: 'Closing time', help: 'The day closes at this time. The last shift reading of each nozzle is its closing reading.',
     rule: 'R1', status: 'Confirmed', kind: 'time', value: '22:00',
@@ -73,7 +78,7 @@ export const STATION_NAME = 'MBI Fuel Station';
 
 export const FUELS = [
   { name: 'Petrol 92', shortCode: '92', orderLitres: 6600, normalDailyLitres: 1800, lowDays: '2.5', lowDaysStatus: 'Confirmed' as Status },
-  { name: 'Auto Diesel', shortCode: 'AD', orderLitres: 6600, normalDailyLitres: 1000, lowDays: '3', lowDaysStatus: 'Proposal' as Status },
+  { name: 'Auto Diesel', shortCode: 'AD', orderLitres: 6600, normalDailyLitres: 1000, lowDays: '3', lowDaysStatus: 'Confirmed' as Status },
 ];
 
 /** T8 and T6: 2,000 imperial gallons, filled to 95% at most, with 5% dead stock */

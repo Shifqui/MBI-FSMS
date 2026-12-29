@@ -8,9 +8,9 @@ It runs on meter readings and deliveries only. Neither tank has a dip chart that
 
 | | Pump operator | Manager | Owner |
 |---|---|---|---|
-| Enter shift readings, dips and deliveries | Yes | Yes | Yes |
+| Check the meters before a shift, and enter shift readings, dips and deliveries | Yes | Yes | Yes |
 | See stock, costs and warnings | | Yes | Yes |
-| Confirm deliveries, correct typing mistakes, close the day | | Yes | Yes |
+| Confirm deliveries, correct typing mistakes, check the tanks for water, close the day | | Yes | Yes |
 | Adjust stock | | Up to 10 L alone | Yes |
 | Correct a closed day | | Asks the owner | Approves |
 | Set up tanks, pumps, shift times, fuels and holidays | | Yes | Yes |
@@ -45,11 +45,11 @@ On the first evening, open **Setup** and enter the litres in each tank and the n
 
 ## Values that may still change
 
-The owner changes the limits on the **Limits** page, which also shows which ones are not agreed yet. Tanks, pumps, shift times, fuels, normal daily sales and holidays are on the **Setup** page. The values a new station starts with are all in [`src/domain/defaults.ts`](src/domain/defaults.ts).
+The owner changes the limits on the **Limits** page. Tanks, pumps, shift times, fuels, normal daily sales and holidays are on the **Setup** page. The values a new station starts with are all in [`src/domain/defaults.ts`](src/domain/defaults.ts).
 
 ## Not in this version
 
-- Dip charts, loss checks, the water check and the check of delivered litres. They start once the tanks are calibrated or correct charts are obtained.
+- Dip charts, loss checks and the check of delivered litres. They start once the tanks are calibrated or correct charts are obtained.
 - Losses in rupees and the commission, which need the loss checks.
 - Sinhala and Tamil screens for the pump operators.
 - Text messages, ordering and sales money.

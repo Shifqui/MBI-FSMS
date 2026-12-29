@@ -9,6 +9,7 @@ import { change, RuleError, type Ctx } from '@/server/context';
 import { getDb } from '@/server/db';
 import { adjustStock, closeDay, decideAdjustment } from '@/server/closing';
 import { askCorrection, decideCorrection, type CorrectionKind } from '@/server/corrections';
+import { checkStart, saveStart, saveWater, settleDifference } from '@/server/checks';
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
 import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
 import { cancelShift, checkShift, markShift, saveShift, unmarkShift } from '@/server/shift-readings';
@@ -91,6 +92,15 @@ export async function checkShiftAction(shiftId: number, day: string, typed: Inpu
   return 'checks' in result ? result : { error: (result as FormState).error };
 }
 export const saveShiftAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await saveShift(c, Number(f.shiftId), f.day, f); return { ok: 'Readings saved.', next: '/readings' }; });
+export async function checkStartAction(shiftId: number, day: string, typed: Input): Promise<{ checks?: ReadingCheck[]; error?: string }> {
+  const user = await currentUser();
+  if (!user) redirect('/login');
+  const db = await getDb(), result = await guarded(async () => ({ checks: await checkStart({ sql: db, user, now: new Date() }, Number(shiftId), String(day), typed) }));
+  return 'checks' in result ? result : { error: (result as FormState).error };
+}
+export const saveStartAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { different } = await saveStart(c, Number(f.shiftId), f.day, f); return { ok: different ? 'Check saved. The manager can see that a meter was different.' : 'Check saved. The meters match.', next: '/readings' }; });
+export const settleDifferenceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await settleDifference(c, Number(f.id), f.cause); return 'Saved. The cause stays on record.'; });
+export const saveWaterAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { over } = await saveWater(c, f); return over.length ? `Water depth saved. ${over.join(' and ')} has too much water.` : 'Water depth saved.'; });
 export const cancelShiftAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelShift(c, Number(f.id), f.reason); return 'Readings taken out. They stay on record.'; });
 export const markShiftAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await markShift(c, Number(f.id), f); return 'Saved. This shift no longer holds up the close.'; });
 export const unmarkShiftAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await unmarkShift(c, Number(f.id)); return 'Taken back. The day needs the readings of this shift again.'; });

@@ -59,7 +59,7 @@ export async function closingBlockers(ctx: Ctx, day: Day): Promise<string[]> {
   const shifts = new Map(states.filter((s) => !s.closing).flatMap((s) => s.shifts.filter((x) => !x.mark && !s.read.has(x.id)).map((x) => [x.id, `${x.pump}, ${hours(x)}`])));
   if (day.day > dayOf(ctx.now)) blockers.push(`${plainDay(day.day)} has not started yet.`);
   if (missing.length) blockers.push(`Closing readings are missing for ${missing.map((s) => s.nozzle.label).join('; ')}.`);
-  if (shifts.size) blockers.push(`Shift readings are missing for ${[...shifts.values()].join('; ')}.`);
+  if (shifts.size) blockers.push(`Shift readings are not in yet for ${[...shifts.values()].join('; ')}.`);
   const [w] = await ctx.sql.query<{ deliveries: number; adjustments: number }>(
     `select (select count(*) from delivery where stock_day_id = $1 and status = 'waiting' and replaced_by_id is null)::int as deliveries,
             (select count(*) from stock_adjustment where stock_day_id = $1 and status = 'waiting')::int as adjustments`, [day.id]);

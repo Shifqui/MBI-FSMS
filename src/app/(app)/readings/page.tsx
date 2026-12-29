@@ -1,14 +1,15 @@
 import Link from 'next/link';
 import { can } from '@/domain/roles';
-import { litres, reading } from '@/domain/numbers';
+import { litres } from '@/domain/numbers';
 import { clock, dayOf, plainDay, shortDay, timeOf } from '@/domain/time';
+import { startTurns } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
 import { dayDips } from '@/server/readings';
 import { getSettings } from '@/server/settings';
 import { hours } from '@/server/shifts';
 import { entryDay, turnsOf, type Turn } from '@/server/shift-readings';
 import { listTanks, needOpenDay, tankInUse } from '@/server/station';
-import { Done, Fold, ToDo } from '@/ui/parts';
+import { Done, ToDo } from '@/ui/parts';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Meter readings' };
@@ -16,9 +17,9 @@ export const metadata = { title: 'Meter readings' };
 export default async function Readings() {
   const ctx = await pageCtx('enterReadings'), entry = await entryDay(ctx.sql, ctx.now);
   if (!entry) return <><h1>Meter readings</h1><p className="card">The station has not started yet. The manager enters the starting figures first.</p></>;
-  const { day, states } = entry, { closingTime } = await getSettings(ctx.sql), dips = await dayDips(ctx.sql, (await needOpenDay(ctx.sql)).id), turns = turnsOf(day, states, ctx.now, closingTime);
+  const { day, states } = entry, { closingTime } = await getSettings(ctx.sql), dips = await dayDips(ctx.sql, (await needOpenDay(ctx.sql)).id), turns = turnsOf(day, states, ctx.now, closingTime), starts = await startTurns(ctx.sql, day, turns, ctx.now);
   const tanks = (await listTanks(ctx.sql)).filter((t) => tankInUse(t, day.day)), deliveries = (await openDeliveries(ctx)).filter((d) => d.status !== 'cancelled');
-  const today = dayOf(ctx.now), settled = turns.filter((t) => t.status === 'read' || t.status === 'marked').length, next = turns.find((t) => t.status === 'open' && t.due);
+  const today = dayOf(ctx.now), settled = turns.filter((t) => t.status === 'read' || t.status === 'marked').length, next = turns.find((t) => t.status === 'open' && t.due), first = starts.find((s) => s.due);
   const href = (t: Turn) => (t.shift ? `/readings/shift/${t.shift.id}` : `/readings/pump/${t.pumpId}`), when = (t: Turn) => (t.shift ? hours(t.shift) : `Read at ${clock(closingTime)}`);
   return (
     <>
@@ -31,23 +32,30 @@ export default async function Readings() {
         : settled === turns.length ? <p className="card strong">All readings are in. The manager can check them and close the day.</p>
         : <>
           {day.day < today && <p className="warn">These readings are for {shortDay(day.day)}, which is not closed yet.</p>}
-          {next && <Link className="button primary large" href={href(next)}>Enter {next.pump}{next.shift && `, shift to ${clock(next.shift.ends)}`}</Link>}
+          {next ? <Link className="button primary large" href={href(next)}>Enter {next.pump}{next.shift && `, shift to ${clock(next.shift.ends)}`}</Link>
+            : first && <Link className="button primary large" href={`/readings/start/${first.turn.shift!.id}`}>Check {first.turn.pump} before the {clock(first.turn.shift!.starts)} shift</Link>}
         </>}
 
       <section className="card">
-        <h2>Shifts</h2>
-        <p>When a shift ends, stop pumping and read every meter on its pumps. A reading can’t be changed after you save it.</p>
+        <h2>When a shift ends</h2>
+        <p>Stop pumping and read every meter of the pump. A reading can’t be changed after you save it.</p>
         <div>{turns.map((t) => {
           const about = <span className="grow"><span className="strong">{t.pump}, {t.fuels}</span><span className="quiet">{when(t)}</span></span>;
           return t.status === 'open' && day.day <= today
             ? <Link key={`${t.pumpId}-${t.shift?.id}`} className="item" href={href(t)}><ToDo />{about}<span className="go">Enter</span></Link>
             : <div key={`${t.pumpId}-${t.shift?.id}`} className="item">{t.status === 'read' || t.status === 'marked' ? <Done /> : <ToDo />}{about}<span className="quiet">{t.status === 'read' ? `Saved ${clock(timeOf(t.read!.at))}` : t.status === 'marked' ? 'No readings' : t.status === 'missed' ? 'Missing. Tell the manager' : ''}</span></div>;
         })}</div>
-        <Fold title="Check the meters before a shift starts" look="link">
-          <p>Each meter should still show its last reading. If one is different, tell the manager before pumping.</p>
-          <ul className="list">{states.map((s) => <li key={s.nozzle.id}><div className="line"><span><b>{s.nozzle.label}</b><br /><span className="quiet">{s.nozzle.fuel}</span></span><b>{reading(s.last)}</b></div></li>)}</ul>
-        </Fold>
       </section>
+
+      {starts.length > 0 && <section className="card">
+        <h2>Before a shift starts</h2>
+        <p>Read the meters of your pump before pumping, and enter them here. The manager is told if a meter has moved since its last reading.</p>
+        <div>{starts.map(({ turn: t, checked, open }) => {
+          const about = <span className="grow"><span className="strong">{t.pump}</span><span className="quiet">{hours(t.shift!)}</span></span>;
+          return open ? <Link key={t.shift!.id} className="item" href={`/readings/start/${t.shift!.id}`}><ToDo />{about}<span className="go">Check</span></Link>
+            : <div key={t.shift!.id} className="item">{checked ? <Done /> : <ToDo />}{about}<span className="quiet">{checked ? `Checked ${clock(timeOf(checked.at))}` : t.status === 'marked' ? 'No readings' : t.due ? 'Not checked' : ''}</span></div>;
+        })}</div>
+      </section>}
 
       <section className="card">
         <h2>Deliveries</h2>

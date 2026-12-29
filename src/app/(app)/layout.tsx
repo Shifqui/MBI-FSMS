@@ -1,17 +1,18 @@
 import { redirect } from 'next/navigation';
 import { can, ROLE_NAMES, type Action } from '@/domain/roles';
 import { one } from '@/server/context';
+import { countDifferences } from '@/server/checks';
 import { getDb } from '@/server/db';
 import { NoticeArea } from '@/ui/form';
 import { Nav } from '@/ui/nav';
 import { signOutAction } from '../actions';
 import { currentUser } from '../session';
 
-const PAGES: { href: string; name: string; action: Action; count?: 'deliveries' | 'approvals' }[] = [
+const PAGES: { href: string; name: string; action: Action; count?: 'deliveries' | 'approvals' | 'differences' }[] = [
   { href: '/overview', name: 'Overview', action: 'approve', count: 'approvals' },
   { href: '/tanks', name: 'Tanks', action: 'seeStock' },
   { href: '/deliveries', name: 'Deliveries', action: 'confirmDelivery', count: 'deliveries' },
-  { href: '/closing', name: 'Closing', action: 'closeDay' },
+  { href: '/closing', name: 'Closing', action: 'closeDay', count: 'differences' },
   { href: '/setup', name: 'Setup', action: 'setUp' },
   { href: '/limits', name: 'Limits', action: 'changeLimits' },
   { href: '/people', name: 'People', action: 'manageUsers' },
@@ -25,7 +26,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const s = (await one(db.query<{ name: string; deliveries: number; approvals: number }>(
     `select name, (select count(*) from delivery where status = 'waiting' and replaced_by_id is null)::int as deliveries,
        ((select count(*) from stock_adjustment where status = 'waiting') + (select count(*) from correction_request where status = 'waiting'))::int as approvals from station`)))!;
-  const pages = PAGES.filter((p) => can(user.role, p.action)).map((p) => ({ href: p.href, name: p.name, count: p.count ? s[p.count] : 0 }));
+  const counts = { ...s, differences: can(user.role, 'closeDay') ? await countDifferences(db) : 0 };
+  const pages = PAGES.filter((p) => can(user.role, p.action)).map((p) => ({ href: p.href, name: p.name, count: p.count ? counts[p.count] : 0 }));
   return (
     <>
       <header className="bar">
