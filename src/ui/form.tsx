@@ -88,6 +88,9 @@ export function Field({ label, name, type = 'text', value, hint, numeric, autoCo
   );
 }
 
+/** One tick box on its own */
+export const Tick = ({ name, on, children }: { name: string; on?: boolean; children: ReactNode }) => <div className="checks"><label><input type="checkbox" name={name} defaultChecked={on} /><span>{children}</span></label></div>;
+
 /** A group of tick boxes. Each one sends its own name; an error for the group comes back under the name of the group. */
 export function Checks({ label, name, items }: { label: string; name: string; items: { name: string; text: string; hint?: string; on?: boolean }[] }) {
   const id = useId(), error = useContext(Errors)[name];

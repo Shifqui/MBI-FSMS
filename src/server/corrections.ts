@@ -17,6 +17,8 @@ import { updateAlerts } from './stock';
 // closing_reading also covers a reading at the end of a shift
 export type CorrectionKind = 'delivery_litres' | 'delivery_cost' | 'delivery_cancel' | 'starting_figure' | 'closing_reading' | 'handover_cash' | 'handover_card'
   | 'credit_litres' | 'credit_cancel' | 'credit_add';
+/** K4 and M9: the manager corrects these alone, also after the close, and the owner sees it */
+const countsAtOnce = (kind: CorrectionKind) => kind.startsWith('credit_') || kind.startsWith('handover_');
 const isCredit = (kind: CorrectionKind) => kind.startsWith('credit_'), takesOut = (kind: CorrectionKind) => kind === 'delivery_cancel' || kind === 'credit_cancel';
 export type Correction = {
   id: number; kind: CorrectionKind; subjectId: number; day: string | null; oldValue: number; newValue: number; reason: string;
@@ -113,7 +115,7 @@ async function apply(ctx: Ctx, kind: CorrectionKind, subjectId: number, value: n
   return days;
 }
 
-/** C3, C4 and P7: the manager asks and the owner approves. An owner's own correction counts at once. */
+/** C3, C4 and P7: the manager asks and the owner approves. An owner's own correction counts at once, and so does the manager's for money and credit slips. */
 export async function askCorrection(ctx: Ctx, input: { kind: CorrectionKind; subjectId: number; value?: unknown; reason: unknown }): Promise<{ waiting: boolean }> {
   need(ctx, 'askCorrection');
   const s = await findSubject(ctx.sql, input.kind, input.subjectId);
@@ -127,23 +129,37 @@ export async function askCorrection(ctx: Ctx, input: { kind: CorrectionKind; sub
   const reason = text(input.reason, 'reason', 'Write what went wrong.');
   if (await one(ctx.sql.query(`select 1 from correction_request where kind = $1 and subject_id = $2 and status = 'waiting'`, [input.kind, input.subjectId]))) throw new RuleError('A correction for this is already waiting for the owner.');
   // Nothing has been closed on a starting figure yet, so there is nothing for the owner to approve
-  const waiting = !can(ctx.user.role, 'approve') && s.closed;
+  const waiting = !can(ctx.user.role, 'approve') && s.closed && !countsAtOnce(input.kind);
   const [{ id }] = await ctx.sql.query<{ id: number }>(
     `insert into correction_request (kind, subject_id, stock_day_id, old_value, new_value, reason, status, asked_by, asked_at, decided_by, decided_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
     [input.kind, input.subjectId, s.dayId, s.value, value, reason, waiting ? 'waiting' : 'approved', ctx.user.id, ctx.now, waiting ? null : ctx.user.id, waiting ? null : ctx.now]);
   const days = waiting ? null : await apply(ctx, input.kind, input.subjectId, value, reason);
   await audit(ctx, {
-    action: waiting ? 'correction asked for' : 'correction made', subject: 'correction_request', id, old: s.value, new: value, reason, approvedBy: !waiting && s.closed ? ctx.user.id : null,
+    action: waiting ? 'correction asked for' : 'correction made', subject: 'correction_request', id, old: s.value, new: value, reason, approvedBy: can(ctx.user.role, 'approve') && s.closed ? ctx.user.id : null,
     summary: `${s.what}: ${correctionText({ kind: input.kind, oldValue: s.value, newValue: value })}${days?.length ? `. Days worked out again: ${days.map(plainDay).join(', ')}` : ''}`,
   });
   return { waiting };
 }
 
-/** K4: a slip that was found after its day was closed. It counts once the owner approves it. */
-export async function askLateSlip(ctx: Ctx, input: Record<string, unknown>): Promise<{ waiting: boolean; slip: Slip }> {
+/** K4: a slip that was found after its day was closed. It counts at once, and the owner sees it. */
+export async function enterLateSlip(ctx: Ctx, input: Record<string, unknown>): Promise<Slip> {
   need(ctx, 'askCorrection');
   const slip = await addLateSlip(ctx, input);
-  return { slip, ...(await askCorrection(ctx, { kind: 'credit_add', subjectId: slip.id, value: slip.litres, reason: input.reason })) };
+  await askCorrection(ctx, { kind: 'credit_add', subjectId: slip.id, value: slip.litres, reason: input.reason });
+  return slip;
+}
+
+export type MadeAlone = { id: number; summary: string; reason: string; by: string; at: Date };
+/** K4 and M9: what a manager corrected alone after the close, until the owner ticks it off */
+export async function correctionsToSee(ctx: Ctx): Promise<MadeAlone[]> {
+  need(ctx, 'approve');
+  return ctx.sql.query<MadeAlone>(
+    `select c.id, a.summary, c.reason, u.name as by, c.asked_at as at from correction_request c join app_user u on u.id = c.asked_by join audit_entry a on a.subject_type = 'correction_request' and a.subject_id = c.id and a.action = 'correction made'
+     where c.status = 'approved' and c.decided_by = c.asked_by and u.role <> 'owner' and c.seen_at is null and (c.kind like 'credit\\_%' or c.kind like 'handover\\_%') order by c.id desc`);
+}
+export async function markCorrectionsSeen(ctx: Ctx, upTo: number) {
+  need(ctx, 'approve');
+  await ctx.sql.query('update correction_request set seen_at = $2, seen_by = $3 where id <= $1 and seen_at is null', [upTo, ctx.now, ctx.user.id]);
 }
 
 export async function decideCorrection(ctx: Ctx, id: number, approve: boolean) {

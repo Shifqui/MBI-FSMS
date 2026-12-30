@@ -13,7 +13,7 @@ export type Settlement = {
   /** Null when the sales are not known */
   due: number | null;
   received: number;
-  /** K3: fuel given on credit, in rupees */
+  /** K3: fuel given on credit, in rupees, less what was paid in these shifts for earlier fuel (K13) */
   credit: number;
   /** Shifts that sold something and have no money yet */
   missing: string[];
@@ -22,7 +22,7 @@ export type Settlement = {
 };
 
 /**
- * M5, M6 and K3: puts the money and the fuel on credit next to the sales. credit holds rupees for each shift. Usually that is one shift and one handover. Shifts are checked together
+ * M5, M6 and K3: puts the money and the fuel on credit next to the sales. credit holds rupees for each shift, below zero when it took money for earlier fuel. Usually that is one shift and one handover. Shifts are checked together
  * when one handover covers them, or when nobody read the meters at the end of one, because its litres are then part of the next readings of the pump.
  */
 export function settle(units: Unit[], paid: Paid[], credit: ReadonlyMap<string, number> = new Map()): Settlement[] {

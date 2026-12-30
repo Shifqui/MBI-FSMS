@@ -99,11 +99,11 @@ export async function countMoney(ctx: Ctx, id: number, input: Record<string, unk
   return { operator: h.operator, difference: out };
 }
 
-/** M9: a counting mistake, until the day is closed. Later the manager asks the owner, through corrections.ts. */
+/** M9: a counting mistake, until the day is closed. Later it goes through corrections.ts, and the owner sees it. */
 export async function correctMoney(ctx: Ctx, id: number, input: Record<string, unknown>) {
   need(ctx, 'countMoney');
   const { h, day } = await findHandover(ctx.sql, id), errors: Record<string, string> = {}, reason = String(input.reason ?? '').trim().slice(0, 200);
-  if (day.closedAt) throw new RuleError('This day is closed, so the owner has to approve a correction.');
+  if (day.closedAt) throw new RuleError('This day is closed. Correct it with the closed days, on the Sales and cash page.');
   if (!h.confirmedAt) throw new RuleError('This money has not been counted yet.');
   if (!reason) errors.reason = 'Write what went wrong.';
   const m = amounts(input, errors);
@@ -112,7 +112,7 @@ export async function correctMoney(ctx: Ctx, id: number, input: Record<string, u
   await audit(ctx, { action: 'money corrected', subject: 'handover', id, old: { cash: h.cash, card: h.card }, new: m, reason, summary: `${h.operator}, ${plainDay(day.day)}, ${h.name}: ${parts(h)} to ${parts(m)}` });
 }
 
-/** For a correction that the owner approves after the close */
+/** For a correction after the close */
 export async function replaceMoney(ctx: Ctx, id: number, part: { cash?: number; card?: number }, reason: string) {
   const { h } = await findHandover(ctx.sql, id);
   await insertMoney(ctx, id, { cash: h.cash, card: h.card, ...part }, reason);

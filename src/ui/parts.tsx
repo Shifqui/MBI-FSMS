@@ -25,9 +25,9 @@ export function Fold({ title, children, look = 'secondary' }: { title: string; c
   return <details className="fold"><summary className={`button ${look}`}>{title}</summary><div className="inset">{children}</div></details>;
 }
 
-export function Table({ head, rows, numeric = [], empty }: { head: string[]; rows: { key: string | number; cells: ReactNode[]; total?: boolean }[]; numeric?: number[]; empty?: string }) {
+export function Table({ head, rows, numeric = [], roomy = [], empty }: { head: string[]; rows: { key: string | number; cells: ReactNode[]; total?: boolean }[]; numeric?: number[]; /** Columns with long text, which need room on a phone */ roomy?: number[]; empty?: string }) {
   if (!rows.length) return <p className="quiet">{empty ?? 'Nothing yet.'}</p>;
-  const cls = (i: number) => (numeric.includes(i) ? 'num' : undefined);
+  const cls = (i: number) => (numeric.includes(i) ? 'num' : roomy.includes(i) ? 'roomy' : undefined);
   return (
     <div className="scroll"><table>
       <thead><tr>{head.map((h, i) => <th key={h || i} scope="col" className={cls(i)}>{h}</th>)}</tr></thead>

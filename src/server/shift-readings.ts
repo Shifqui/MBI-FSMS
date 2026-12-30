@@ -121,6 +121,9 @@ export async function markShift(ctx: Ctx, shiftId: number, input: Record<string,
   if (why === 'not_worked' && (await one(ctx.sql.query('select 1 from credit_slip where stock_day_id = $1 and pump_shift_id = $2 and replaced_by_id is null and cancelled_at is null', [day.id, shiftId])))) {
     throw new RuleError('Fuel was given on credit in this shift. Take those slips out first, on the Sales and cash page.', { why: 'Fuel was given on credit in it.' });
   }
+  if (why === 'not_worked' && (await one(ctx.sql.query('select 1 from customer_payment where stock_day_id = $1 and pump_shift_id = $2 and cancelled_at is null', [day.id, shiftId])))) {
+    throw new RuleError('Someone paid for earlier fuel in this shift. Take that payment back first, on the Credit customers page.', { why: 'Someone paid in it.' });
+  }
   const [{ id }] = await ctx.sql.query<{ id: number }>('insert into shift_mark (pump_shift_id, stock_day_id, why, note, marked_by, marked_at) values ($1, $2, $3, $4, $5, $6) returning id', [shiftId, day.id, why, note, ctx.user.id, ctx.now]);
   await audit(ctx, { action: 'shift marked without readings', subject: 'shift_mark', id, reason: note, summary: `${what}: ${NO_READINGS[why].toLowerCase()}` });
 }

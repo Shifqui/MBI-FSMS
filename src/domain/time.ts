@@ -51,6 +51,9 @@ export const shortDay = fmt({ weekday: 'short', day: 'numeric', month: 'short' }
 export const plainDay = fmt({ day: 'numeric', month: 'short' });
 /** 29 December 2026 */
 export const longDay = fmt({ day: 'numeric', month: 'long', year: 'numeric' });
+/** Dec 2026, from 2026-12 */
+const month = fmt({ month: 'short', year: 'numeric' });
+export const monthName = (m: string) => month(`${m}-01`);
 
 /** 10:05 PM */
 export function clock(time: string): string {

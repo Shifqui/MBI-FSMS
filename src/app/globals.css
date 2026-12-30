@@ -89,7 +89,7 @@ button, input, select { font: inherit; color: inherit; }
 .plot .bars i { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: calc(100% - 2px); max-width: 24px; background: var(--fuel); border-radius: 4px 4px 0 0; } .plot .bars small { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding-top: 6px; font-size: 14px; line-height: 17px; color: var(--quiet); white-space: nowrap; }
 .plot .tip { position: absolute; bottom: calc(100% + 6px); background: var(--ink); color: #fff; border-radius: 8px; padding: 6px 11px; font-size: 14px; white-space: nowrap; pointer-events: none; } .plot .tip b { font-size: 16px; }
 
-@media (max-width: 560px) { .page { padding: 18px 14px 80px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } }
+@media (max-width: 560px) { .page { padding: 18px 14px 80px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } td.roomy:not(:empty) { min-width: 190px; } }
 
 /* A bill, on the screen and on paper */
 .bill .line { align-items: flex-start; } .bill .line > :last-child { text-align: right; }

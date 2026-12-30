@@ -16,7 +16,7 @@ export function currentSettings(sql: Sql): Promise<SettingRow[]> {
 
 export type Settings = {
   closingTime: string; adjustAlone: number; unusualFactor: number; averageDays: number;
-  veryLowDays: number; offDayExtraDays: number; leadDays: number; waterLimit: number; closedMeterCorrections: boolean; moneyLimit: number; billDueDays: number;
+  veryLowDays: number; offDayExtraDays: number; leadDays: number; waterLimit: number; closedMeterCorrections: boolean; moneyLimit: number; vatPercent: number;
   lowDays: (fuelId: number) => number;
 };
 
@@ -34,7 +34,7 @@ export async function getSettings(sql: Sql): Promise<Settings> {
     waterLimit: Number(value('water_limit_cm')),
     closedMeterCorrections: value('closed_meter_corrections') === 'on',
     moneyLimit: Number(value('money_difference_rupees')),
-    billDueDays: Number(value('bill_due_days')),
+    vatPercent: Number(value('vat_percent')),
     lowDays: (fuelId) => Number(value('low_days', fuelId)),
   };
 }

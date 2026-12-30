@@ -6,22 +6,24 @@ import type { SettingName } from '@/domain/defaults';
 import { difference, exactLitres, litres, money, signedLitres } from '@/domain/numbers';
 import { can } from '@/domain/roles';
 import { plainDay } from '@/domain/time';
-import { addCustomer, cancelBill, cancelPayment, changeCustomer, customerChoices, enterPayment, makeBills, setCreditLimit, setCustomerActive, setLetterhead, setOldBalance } from '@/server/accounts';
+import { addCustomer, cancelBill, cancelPayment, changeCustomer, customerChoices, enterPayment, makeBill, makeDueBills, setCreditLimit, setCustomerActive, setLetterhead, setOldBalance } from '@/server/accounts';
 import { change, RuleError, type Ctx } from '@/server/context';
 import { getDb } from '@/server/db';
 import { adjustStock, closeDay, decideAdjustment } from '@/server/closing';
-import { askCorrection, askLateSlip, decideCorrection, type CorrectionKind } from '@/server/corrections';
+import { askCorrection, decideCorrection, enterLateSlip, markCorrectionsSeen, type CorrectionKind } from '@/server/corrections';
 import { checkStart, saveStart, saveWater, settleDifference } from '@/server/checks';
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
 import { cancelMoney, correctMoney, countMoney, enterMoney, shiftsToHandOver } from '@/server/handovers';
 import { cancelPrice, setPrice } from '@/server/money';
 import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
-import { addSlip, correctSlip, removeSlip } from '@/server/slips';
+import { markShortagesSeen } from '@/server/reports';
+import { addSlip, correctSlip, moveToAccount, paySameDay, removeSlip, unpaySameDay } from '@/server/slips';
 import { cancelShift, checkShift, markShift, saveShift, unmarkShift } from '@/server/shift-readings';
 import { setShifts } from '@/server/shifts';
 import { addHoliday, changeSetting, removeHoliday } from '@/server/settings';
 import { addNozzle, addPump, correctStartReading, saveFuel, saveTank, startStation, switchOff } from '@/server/station';
 import { updateAlerts } from '@/server/stock';
+import { cancelTaxInvoice, makeTaxInvoice } from '@/server/tax-invoices';
 import { addUser, createFirstOwner, resetPassword, setUserActive, signIn, signOut } from '@/server/users';
 import { currentUser, HOME, setSession, takeSession } from './session';
 
@@ -144,7 +146,7 @@ export const decideAdjustmentAction = async (_: FormState, data: FormData) => ac
 export const closeDayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `${plainDay((await closeDay(c, Number(f.id))).day)} is closed. The next day starts from this book stock.`);
 export const askCorrectionAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
   const { waiting } = await askCorrection(c, { kind: f.kind as CorrectionKind, subjectId: Number(f.id), value: f.value, reason: f.reason });
-  return waiting ? 'Sent to the owner. Nothing changes until the owner approves it.' : 'Corrected. The figures after it have been worked out again.';
+  return waiting ? 'Sent to the owner. Nothing changes until the owner approves it.' : `Corrected. The figures after it have been worked out again.${can(c.user.role, 'approve') ? '' : ' The owner can see it.'}`;
 });
 export const decideCorrectionAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await decideCorrection(c, Number(f.id), f.decision === 'approve'); return f.decision === 'approve' ? 'Correction approved. The figures after it have been worked out again.' : 'Correction refused. Nothing changed.'; });
 
@@ -161,16 +163,22 @@ export const cancelMoneyAction = async (_: FormState, data: FormData) => act(dat
 export const setPriceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await setPrice(c, f); return `${p.fuel} costs ${money(p.rupees)} from ${plainDay(p.from)}.`; });
 export const cancelPriceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelPrice(c, Number(f.id)); return 'Price taken out.'; });
 
+// What the owner ticks off
+
+export const correctionsSeenAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await markCorrectionsSeen(c, Number(f.upTo)); return 'Ticked off. The corrections stay in the audit trail.'; });
+export const shortagesSeenAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await markShortagesSeen(c, f.upTo); return 'Ticked off. You find them again under Money short, by operator.'; });
+
 // Credit customers
 
 export const enterSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
   const s = await addSlip(c, f), ask = (await customerChoices(c)).find((x) => x.id === s.customerId)?.askFirst;
   return `Slip ${s.slipNo} saved: ${exactLitres(s.litres)} of ${s.fuel} for ${s.customer}${s.rupees == null ? '' : `, ${money(s.rupees)}`}.${!ask ? '' : can(c.user.role, 'manageCredit') ? ` ${s.customer} has no credit left.` : ` Ask the manager before you give ${s.customer} more.`}`;
 });
-export const lateSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
-  const { waiting, slip } = await askLateSlip(c, f);
-  return waiting ? `Slip ${slip.slipNo} is sent to the owner. It counts when the owner approves it.` : `Slip ${slip.slipNo} of ${slip.customer} is saved for ${plainDay(slip.day)}.`;
-});
+export const lateSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const s = await enterLateSlip(c, f); return `Slip ${s.slipNo} of ${s.customer} is saved for ${plainDay(s.day)}.${can(c.user.role, 'approve') ? '' : ' The owner can see it.'}`; });
+export const sameDayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const s = await addSlip(c, f, true); return `Saved: ${s.customer}, ${exactLitres(s.litres)} of ${s.fuel}${s.rupees == null ? '' : `, ${money(s.rupees)} to be paid today`}.`; });
+export const sameDayPaidAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await paySameDay(c, Number(f.id), f); return `${p.name} has paid ${money(p.rupees)}.`; });
+export const sameDayUnpaidAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await unpaySameDay(c, Number(f.id), f.reason); return 'Payment taken back. It is in the list of people who still have to pay.'; });
+export const moveToAccountAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const s = await moveToAccount(c, Number(f.id), f); return `Slip ${s.slipNo} is on the account of ${s.customer} now.`; });
 export const correctSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await correctSlip(c, Number(f.id), f); return 'Slip corrected. The first entry stays on record.'; });
 export const removeSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await removeSlip(c, Number(f.id), f.reason); return 'Slip taken out. It stays on record.'; });
 export const addCustomerAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const x = await addCustomer(c, f); return { ok: `${x.name} is in the list.${x.limit == null ? ' The owner sets the credit limit next.' : ''}`, next: `/credit/${x.id}` }; });
@@ -183,9 +191,12 @@ export const enterPaymentAction = async (_: FormState, data: FormData) => act(da
   return `${money(p.rupees)} from ${p.name} is saved. ${p.owed > 0 ? `They still owe ${money(p.owed)}.` : p.owed < 0 ? `They have paid ${money(-p.owed)} ahead.` : 'They owe nothing now.'}`;
 });
 export const cancelPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelPayment(c, Number(f.id), f.reason); return 'Payment taken out. It stays on record.'; });
-export const makeBillsAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { ids } = await makeBills(c, f); return ids.length === 1 ? { ok: `Bill ${ids[0]} is ready to print.`, next: `/credit/bill/${ids[0]}` } : { ok: `${ids.length} bills are ready to print.`, next: '/credit' }; });
+export const makeBillsAction = async (_: FormState, data: FormData) => act(data, async (c) => { const { ids } = await makeDueBills(c); return ids.length === 1 ? { ok: `Bill ${ids[0]} is ready to print.`, next: `/credit/bill/${ids[0]}` } : { ok: `${ids.length} bills are ready to print.`, next: '/credit' }; });
+export const makeBillAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const id = await makeBill(c, Number(f.id), f); return { ok: `Bill ${id} is ready to print.`, next: `/credit/bill/${id}` }; });
+export const taxInvoiceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: `Tax invoice ${await makeTaxInvoice(c, Number(f.id))} is ready to print.`, next: `/credit/bill/${Number(f.id)}/tax-invoice` }));
+export const cancelTaxInvoiceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: 'Tax invoice cancelled. Its number stays on record.', next: `/credit/bill/${await cancelTaxInvoice(c, Number(f.id), f.reason)}` }));
 export const cancelBillAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: `Bill ${Number(f.id)} is taken out. Its slips go on the next bill.`, next: `/credit/${await cancelBill(c, Number(f.id), f.reason)}` }));
-export const letterheadAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setLetterhead(c, f); return 'Saved. It is printed at the top of every bill.'; });
+export const letterheadAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setLetterhead(c, f); return 'Saved. It is printed at the top of the bills.'; });
 
 // Setup and limits
 
