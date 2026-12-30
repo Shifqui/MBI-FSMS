@@ -6,6 +6,7 @@ import { dayOf, plainDay } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, type Ctx } from './context';
 import { getSettings } from './settings';
+import { hours } from './shifts';
 import { dayAfter, listTanks, needOpenDay, tankInUse, type Day } from './station';
 import { nozzleStates } from './readings';
 import { dayBook, openingStock, updateAlerts } from './stock';
@@ -54,9 +55,11 @@ export async function decideAdjustment(ctx: Ctx, id: number, approve: boolean) {
 
 /** What still stands in the way of closing the day */
 export async function closingBlockers(ctx: Ctx, day: Day): Promise<string[]> {
-  const blockers: string[] = [], states = await nozzleStates(ctx.sql, day), missing = states.filter((s) => !s.closing);
+  const blockers: string[] = [], states = await nozzleStates(ctx.sql, day), missing = states.filter((s) => !s.complete && !s.shifts.length);
+  const shifts = new Map(states.filter((s) => !s.closing).flatMap((s) => s.shifts.filter((x) => !x.mark && !s.read.has(x.id)).map((x) => [x.id, `${x.pump}, ${hours(x)}`])));
   if (day.day > dayOf(ctx.now)) blockers.push(`${plainDay(day.day)} has not started yet.`);
   if (missing.length) blockers.push(`Closing readings are missing for ${missing.map((s) => s.nozzle.label).join('; ')}.`);
+  if (shifts.size) blockers.push(`Shift readings are not in yet for ${[...shifts.values()].join('; ')}.`);
   const [w] = await ctx.sql.query<{ deliveries: number; adjustments: number }>(
     `select (select count(*) from delivery where stock_day_id = $1 and status = 'waiting' and replaced_by_id is null)::int as deliveries,
             (select count(*) from stock_adjustment where stock_day_id = $1 and status = 'waiting')::int as adjustments`, [day.id]);
@@ -64,14 +67,14 @@ export async function closingBlockers(ctx: Ctx, day: Day): Promise<string[]> {
   if (w.adjustments) blockers.push(w.adjustments === 1 ? 'A stock adjustment is waiting for the owner.' : `${w.adjustments} stock adjustments are waiting for the owner.`);
   for (const s of states) {
     const run = runMeter(s.opening, s.entries);
-    if (s.closing && run.test > run.metered) blockers.push(`${s.nozzle.label} has more test litres than its meter moved.`);
+    if (s.complete && run.test > run.metered) blockers.push(`${s.nozzle.label} has more test litres than its meter moved.`);
   }
   return blockers;
 }
 
 /** Saves a day's results. When it runs again after a correction, only rows that change are replaced (C1, C6). */
 export async function saveResults(ctx: Ctx, day: Day): Promise<number> {
-  const states = (await nozzleStates(ctx.sql, day)).filter((s) => s.closing);
+  const states = await nozzleStates(ctx.sql, day), had = new Set((await ctx.sql.query<{ id: number }>('select nozzle_id as id from daily_nozzle_result where stock_day_id = $1', [day.id])).map((r) => r.id));
   let changed = 0;
   const put = async (table: string, key: 'tank_id' | 'nozzle_id', keyId: number, values: Record<string, number>) => {
     const columns = Object.keys(values), old = await one(ctx.sql.query<Record<string, number>>(
@@ -83,9 +86,10 @@ export async function saveResults(ctx: Ctx, day: Day): Promise<number> {
     if (old) await ctx.sql.query(`update ${table} set replaced_by_id = $2 where id = $1`, [old.id, id]);
     changed++;
   };
-  for (const s of states) {
+  // A nozzle that was switched off on a closed day, and is on again now, stays out of that day
+  for (const s of states.filter((x) => !day.closedAt || had.has(x.nozzle.id))) {
     const run = runMeter(s.opening, s.entries);
-    await put('daily_nozzle_result', 'nozzle_id', s.nozzle.id, { opening_reading: s.opening, closing_reading: s.closing!.reading!, test_litres: run.test, sold: run.sold });
+    await put('daily_nozzle_result', 'nozzle_id', s.nozzle.id, { opening_reading: s.opening, closing_reading: s.last, test_litres: run.test, sold: run.sold });
   }
   for (const tank of (await listTanks(ctx.sql)).filter((t) => tankInUse(t, day.day))) {
     const b = await dayBook(ctx.sql, tank.id, day, await openingStock(ctx.sql, tank, day.day), states);
@@ -94,7 +98,7 @@ export async function saveResults(ctx: Ctx, day: Day): Promise<number> {
   return changed;
 }
 
-/** R1 and P9. The next day opens from this one's book stock (S2). */
+/** R1, R14 and P9. The next day opens from this one's book stock (S2). */
 export async function closeDay(ctx: Ctx, dayId: number) {
   need(ctx, 'closeDay');
   const day = await needOpenDay(ctx.sql);

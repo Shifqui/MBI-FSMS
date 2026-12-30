@@ -7,10 +7,11 @@ import { addHoliday, changeSetting } from '@/server/settings';
 import { addNozzle, openDay, saveTank, switchOff } from '@/server/station';
 import { currentStock, openAlerts, tankLevels } from '@/server/stock';
 import { auditTrail, sales } from '@/server/reports';
-import { close, delivery, newStation, readAll, refused, start, type World } from './helpers';
+import { close, delivery, newStation, readAll, refused, start, withoutShifts, type World } from './helpers';
 
 let w: World;
-beforeEach(async () => { w = await newStation(); await start(w); });
+// Shifts have their own tests in shifts.test.ts
+beforeEach(async () => { w = await newStation(); await withoutShifts(w); await start(w); });
 
 const stock = async () => (await currentStock(w.db)).map((s) => s.now);
 const results = async () => (await w.as(w.manager, (c) => dailyResults(c, 60))).map((r) => [r.day.slice(8), r.tankId, r.opening, r.delivered, r.sold, r.adjusted, r.book]);

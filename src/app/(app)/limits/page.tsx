@@ -37,7 +37,7 @@ export default async function Limits() {
       ))}</ul></section>
       <section className="card">
         <h2>Not in use yet</h2>
-        <p>The daily and monthly loss limits, the limit for a short delivery and the water check start with the dip checks, once the tanks have correct dip charts.</p>
+        <p>The daily and monthly loss limits and the limits for a short delivery start with the dip checks, once the tanks have correct dip charts.</p>
       </section>
     </>
   );

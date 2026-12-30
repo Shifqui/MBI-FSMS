@@ -31,7 +31,7 @@ export type TankStock = {
   tank: Tank;
   /** Stock at the latest reading (L1) */
   now: number;
-  /** The last full set of closing readings, plus what came in or was adjusted since */
+  /** The last day with all its readings, plus what came in or was adjusted since */
   atClose: number;
   lastClose: string;
   /** Fuel from deliveries that the manager has not confirmed yet. It is in the tank, but not in the stock. */
@@ -53,7 +53,7 @@ export async function currentStock(sql: Sql): Promise<TankStock[]> {
     const list: TankStock['days'] = [];
     for (const day of days) {
       const mine = states.get(day.id)!.filter((s) => s.nozzle.tankId === tank.id), book = await dayBook(sql, tank.id, day, opening, mine);
-      const complete = mine.length > 0 && mine.every((s) => s.closing);
+      const complete = mine.length > 0 && mine.every((s) => s.complete);
       if (complete) { atClose = book.book; lastClose = day.day; } else atClose = round2(atClose + book.delivered + book.adjusted);
       list.push({ ...book, day, complete });
       opening = book.book;

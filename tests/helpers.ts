@@ -42,7 +42,10 @@ export const START = { 'nozzle-1': '1000', 'nozzle-2': '2000', 'nozzle-3': '3000
 export const start = (w: World, petrol = '5000', diesel = '5000', asOf = '2026-11-30') =>
   w.as(w.manager, (c) => startStation(c, { asOf, values: { 'tank-1': petrol, 'tank-2': diesel, ...START } }));
 
-/** Closing readings for every pump */
+/** For rules that have nothing to do with shifts: every pump is read once, at the close */
+export const withoutShifts = (w: World) => w.db.query(`update pump_shift set off_from = '0001-01-01'`);
+
+/** Closing readings for every pump. Only for a station without shifts. */
 export async function readAll(w: World, n1: number, n2: number, n3: number, n4: number, who: User = w.operator) {
   await w.as(who, (c) => saveClosing(c, 1, { 'nozzle-1': n1, 'nozzle-2': n2 }));
   await w.as(who, (c) => saveClosing(c, 2, { 'nozzle-3': n3 }));

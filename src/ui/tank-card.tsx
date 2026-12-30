@@ -1,6 +1,7 @@
 import { lasts, safeFill } from '@/domain/lowstock';
 import { litres } from '@/domain/numbers';
 import { moment, plainDay } from '@/domain/time';
+import type { Water } from '@/server/checks';
 import type { Alert, TankLevel } from '@/server/stock';
 import { Code, Facts, Gauge, Low, Warning } from './parts';
 
@@ -10,7 +11,10 @@ export const alertLevel = (t: TankLevel, alerts: Alert[]) => (t.check.level !== 
 export const planText = (t: TankLevel, alerts: Alert[]) =>
   !alertLevel(t, alerts) ? 'No need to order yet.' : t.waiting > 0 ? 'A delivery is waiting to be confirmed. Confirm it before ordering more.' : t.plan;
 
-export function TankCard({ t, alerts, children }: { t: TankLevel; alerts: Alert[]; children?: React.ReactNode }) {
+/** R11: null while the water is at or below the limit */
+export const waterText = (w: Water | undefined, limit: number) => (w && w.depth > limit ? `${w.depth} cm of water on ${plainDay(w.day)}, above the limit of ${limit} cm. Take the water out, and check again.` : null);
+
+export function TankCard({ t, alerts, water, waterLimit, children }: { t: TankLevel; alerts: Alert[]; water?: Water; waterLimit: number; children?: React.ReactNode }) {
   const level = alertLevel(t, alerts), full = Math.round(t.fullPct);
   return (
     <section className="card">
@@ -24,7 +28,9 @@ export function TankCard({ t, alerts, children }: { t: TankLevel; alerts: Alert[
       <Facts items={[
         ['Usable fuel', `${litres(t.check.usable)} L`], ['Will last', lasts(t.check.daysLeft)], ['Room to fill', `${litres(t.room)} L`], ['Low below', `${litres(t.check.lowBelow)} L`],
         ['Last readings', t.lastReadAt ? moment(t.lastReadAt) : 'None yet'], ['Started from', `${litres(t.tank.startLitres ?? 0)} L on ${plainDay(t.tank.startAsOf!)}`], ['Loss', 'Not measured'],
+        ['Water', water ? `${water.depth} cm on ${plainDay(water.day)}` : 'Not checked yet'],
       ]} />
+      {waterText(water, waterLimit) && <p className="warn"><Warning />{waterText(water, waterLimit)}</p>}
       {t.odd && <p className="warn"><Warning />{t.odd === 'over'
         ? `This is more than the ${litres(safeFill(t.tank))} L the tank may hold, so the figures can’t be right. Check the deliveries and the starting figure.`
         : 'This is below the dead stock, so the figures can’t be right. Check for a delivery that is not recorded, and the starting figure.'}</p>}

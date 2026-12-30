@@ -21,11 +21,11 @@ export function DeliveryForm({ tanks, fuels, now, lastClose, withCost, tankId }:
     const turn = ++latest.current;
     if (!tank || !tank.nozzles.some((n) => typed[`nozzle-${n.id}`])) return;
     const wait = setTimeout(async () => {
-      const result = await checkArrivalAction({ ...typed, tankId: String(tank.id) });
+      const result = await checkArrivalAction({ ...typed, tankId: String(tank.id), arrivedAt: arrived });
       if (latest.current === turn) setView(result);
     }, 500);
     return () => clearTimeout(wait);
-  }, [typed, tank]);
+  }, [typed, tank, arrived]);
 
   return (
     <Form action={enterDeliveryAction} submit={withCost ? 'Save delivery' : 'Send to the manager'}>
@@ -40,7 +40,7 @@ export function DeliveryForm({ tanks, fuels, now, lastClose, withCost, tankId }:
         <div className="fields">
           {tank.nozzles.map((n) => {
             const r = view?.readings.find((x) => x.nozzleId === n.id);
-            return <Field key={n.id} label={n.label} name={`nozzle-${n.id}`} numeric onChange={set(`nozzle-${n.id}`)} error={r?.error || r?.warn} hint={`Last reading ${reading(n.last)}`} />;
+            return <Field key={n.id} label={n.label} name={`nozzle-${n.id}`} numeric onChange={set(`nozzle-${n.id}`)} error={r?.error || r?.warn} hint={`Last reading ${reading(r?.last ?? n.last)}`} />;
           })}
         </div>
         {view?.message && (view.fits ? <p role="status" className="strong">{view.message}</p> : <p role="alert" className="warn"><Warning />{view.message}</p>)}

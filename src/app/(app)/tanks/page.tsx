@@ -2,13 +2,16 @@ import Link from 'next/link';
 import { ADJUSTMENT_KINDS } from '@/domain/defaults';
 import { count, litres, signedLitres } from '@/domain/numbers';
 import { safeFill } from '@/domain/lowstock';
-import { at, clock, plainDay, shortDay } from '@/domain/time';
+import { plainDay } from '@/domain/time';
+import { latestWater } from '@/server/checks';
 import { openAdjustments } from '@/server/closing';
 import { nozzleStates } from '@/server/readings';
+import { turnsOf } from '@/server/shift-readings';
 import { getSettings } from '@/server/settings';
 import { openDay } from '@/server/station';
 import { openAlerts, tankLevels } from '@/server/stock';
 import { Approvals } from '@/ui/approvals';
+import { Differences } from '@/ui/differences';
 import { Field, Form } from '@/ui/form';
 import { Fold } from '@/ui/parts';
 import { TankCard } from '@/ui/tank-card';
@@ -22,19 +25,20 @@ const STATUS = { waiting: 'Waiting for the owner', refused: 'Refused by the owne
 export default async function Tanks() {
   const ctx = await pageCtx('seeStock'), day = await openDay(ctx.sql);
   if (!day) return <><h1>Tanks</h1><section className="card row"><span>Enter the litres in each tank and the number on each meter to start.</span><Link className="button primary" href="/setup">Open Setup</Link></section></>;
-  const settings = await getSettings(ctx.sql), levels = await tankLevels(ctx, settings), alerts = await openAlerts(ctx.sql), states = await nozzleStates(ctx.sql, day), adjustments = await openAdjustments(ctx.sql);
-  const read = states.filter((s) => s.closing).length, isOwner = ctx.user.role === 'owner', fuels = [...new Map(levels.map((l) => [l.tank.fuelId, l.tank])).values()];
+  const settings = await getSettings(ctx.sql), levels = await tankLevels(ctx, settings), alerts = await openAlerts(ctx.sql), states = await nozzleStates(ctx.sql, day), adjustments = await openAdjustments(ctx.sql), water = await latestWater(ctx.sql);
+  const turns = turnsOf(day, states, ctx.now, settings.closingTime), done = turns.filter((t) => t.status === 'read' || t.status === 'marked').length, late = turns.filter((t) => t.status === 'missed' || (t.status === 'open' && t.due)), isOwner = ctx.user.role === 'owner', fuels = [...new Map(levels.map((l) => [l.tank.fuelId, l.tank])).values()];
   return (
     <>
       <h1>Fuel stock</h1>
       <Approvals ctx={ctx} />
+      <Differences ctx={ctx} />
       <section className="card row">
-        <span>{read === states.length ? `Closing readings for ${plainDay(day.day)} are in. The day can be closed.` : read ? `${read} of ${states.length} closing readings are in for ${plainDay(day.day)}.` : ctx.now < at(day.day, settings.closingTime) ? `Closing readings for ${shortDay(day.day)} are taken at ${clock(settings.closingTime)}.` : `Closing readings for ${shortDay(day.day)} are not in yet.`}</span>
+        <span>{done === turns.length ? `All meter readings for ${plainDay(day.day)} are in.` : `${done} of ${turns.length} sets of meter readings are in for ${plainDay(day.day)}.`}{late.length > 0 && ` Not in yet: ${late.map((t) => t.name).join('; ')}.`}</span>
         <Link className="button secondary" href="/closing">Open Closing</Link>
       </section>
       <div className="grid">
         {levels.map((t) => (
-          <TankCard key={t.tank.id} t={t} alerts={alerts}>
+          <TankCard key={t.tank.id} t={t} alerts={alerts} water={water.find((x) => x.tankId === t.tank.id)} waterLimit={settings.waterLimit}>
             <div className="folds">
               <Link className="button secondary" href={`/deliveries?tank=${t.tank.id}`}>Record delivery</Link>
               <Fold title="Adjust stock">

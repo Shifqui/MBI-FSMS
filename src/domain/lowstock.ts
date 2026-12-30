@@ -43,14 +43,14 @@ export type LowCheck = {
 
 /**
  * atClose: the last closing stock plus deliveries and adjustments since.
- * now: the same, minus what later meter readings show was sold.
+ * now: the same, minus what later meter readings show was sold. It never makes a tank low, because stock is checked only at the close (L12).
  */
 export function checkLow(t: TankShape, atClose: number, now: number, dailyUse: number, lastClose: string, today: string, rules: LowRules, holidays: ReadonlySet<string>): LowCheck {
   const { orderDay, arrives, extraDays } = orderCalendar(lastClose, today, rules.leadDays, holidays);
   const dead = deadStock(t), need = rules.lowDays + extraDays * rules.offDayExtraDays;
-  const usable = Math.max(0, now - dead), daysLeft = usable / dailyUse, low = (atClose - dead) / dailyUse < need;
+  const usable = Math.max(0, now - dead), daysLeft = usable / dailyUse, daysAtClose = (atClose - dead) / dailyUse;
   return {
-    level: daysLeft < rules.veryLowDays ? 'very_low' : low ? 'low' : 'ok',
+    level: daysAtClose < rules.veryLowDays ? 'very_low' : daysAtClose < need ? 'low' : 'ok',
     usable, daysLeft, lowBelow: dead + need * dailyUse, orderDay, arrives,
   };
 }

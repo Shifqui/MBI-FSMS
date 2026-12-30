@@ -1,7 +1,7 @@
 import { round2 } from './numbers';
 
 export type MeterEntry = {
-  kind: 'start' | 'delivery' | 'closing' | 'test' | 'replaced' | 'reset' | 'rolled_over';
+  kind: 'start' | 'delivery' | 'shift' | 'closing' | 'test' | 'replaced' | 'reset' | 'rolled_over';
   reading: number | null;
   newReading: number | null;
   testLitres: number | null;

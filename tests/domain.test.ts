@@ -53,6 +53,11 @@ describe('low stock', () => {
     expect(level(6299, '2026-12-03')).toBe('low');
     expect(level(1799, '2026-12-01')).toBe('very_low');
   });
+  it('is checked against the stock at the close, not at a reading taken during the day (L12)', () => {
+    const c = checkLow(tank, 7000, 1000, 1800, '2026-12-01', '2026-12-02', petrol, none);
+    expect(c.level).toBe('ok');
+    expect(c.usable).toBeCloseTo(545.4);
+  });
   it('says how much must be sold before 6,600 L fits (L7)', () => {
     const c = checkLow(tank, 4800, 4800, 1800, '2026-12-01', '2026-12-01', petrol, none);
     // 4,800 on Tuesday night is 3,000 when Thursday opens and 1,200 when it closes; 6,600 fits at 2,037 or less
