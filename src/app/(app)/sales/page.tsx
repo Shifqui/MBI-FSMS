@@ -49,7 +49,7 @@ export default async function Sales() {
         </>}
       </section>}
 
-      {counted.length > 0 && <section className="card"><h2>Counted</h2><CountedList checks={counted} names={names} closed={false} isOwner={isOwner} customers={customers} /></section>}
+      {counted.length > 0 && <section className="card"><h2>Counted</h2><CountedList checks={counted} names={names} closed={false} customers={customers} /></section>}
 
       <section className="card">
         <h2>Fuel prices</h2>
@@ -73,12 +73,14 @@ export default async function Sales() {
 
       <section className="card">
         <h2>Closed days</h2>
+        <p>A mistake in the money or a credit slip of a closed day is corrected here, shift by shift. {isOwner ? 'You see what the manager corrects on your Overview.' : 'The owner sees each correction.'}</p>
         <Table head={['Day', 'Difference', 'Sales', 'Cash', 'Card', 'On credit']} numeric={[2, 3, 4, 5]} empty="No day has been closed with its money yet." rows={recent.map((d) => ({
           key: d.day.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(d.day.day)}</span>, d.difference == null ? 'No money recorded' : <Out key="o" v={d.difference} flagged={d.checks.some((c) => c.flagged)} />, d.sales == null ? '' : money(d.sales), money(d.cash), money(d.card), money(d.credit)],
         }))} />
         {withMoney.length > 0 && <div className="folds"><span>Shift by shift:</span>{withMoney.map((d) => (
-          <Fold key={d.day.id} title={plainDay(d.day.day)} look="link"><CountedList checks={d.checks.filter((c) => c.handovers.length)} names={namesOf(d)} closed isOwner={isOwner} customers={customers} />{d.after !== 0 && <p className="quiet">{money(d.after)} was sold after the last reading of a shift, so it belongs to no operator.</p>}</Fold>
+          <Fold key={d.day.id} title={plainDay(d.day.day)} look="link"><CountedList checks={d.checks.filter((c) => c.handovers.length)} names={namesOf(d)} closed customers={customers} />{d.after !== 0 && <p className="quiet">{money(d.after)} was sold after the last reading of a shift, so it belongs to no operator.</p>}</Fold>
         ))}</div>}
+        <Link className="button secondary" style={{ alignSelf: 'flex-start' }} href="/sales/operators">Money short, by operator</Link>
       </section>
     </>
   );

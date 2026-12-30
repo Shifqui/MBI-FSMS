@@ -1,6 +1,6 @@
 # Staff rules
 
-The rules behind the Staff page, the salaries and the page "My work". The code and the tests use the same numbers. The rules for money (M1 to M10) are in [`sales-and-cash-rules.md`](sales-and-cash-rules.md), those for credit (K1 to K12) in [`credit-rules.md`](credit-rules.md), and the fuel stock rules (T6, R5, C1 ...) in the document "Fuel stock rules for one station".
+The rules behind the Staff page, the salaries and the page "My work". The code and the tests use the same numbers. The rules for money (M1 to M10) are in [`sales-and-cash-rules.md`](sales-and-cash-rules.md), those for credit (K1 to K16) in [`credit-rules.md`](credit-rules.md), and the fuel stock rules (T6, R5, C1 ...) in the document "Fuel stock rules for one station".
 
 **Owner** means that the station's owner decided it, on 30 December 2026. **Law** means that the figure comes from an official page, which was read on the same day. **Guess** is a detail that nobody has been asked about, or has answered.
 

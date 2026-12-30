@@ -1,26 +1,32 @@
 import Link from 'next/link';
 import { lasts } from '@/domain/lowstock';
 import { difference, litres, money, round2, rupees } from '@/domain/numbers';
-import { dayOf, longDay, plainDay } from '@/domain/time';
+import { dayOf, longDay, moment, plainDay } from '@/domain/time';
 import { accounts } from '@/server/accounts';
 import { countDifferences, latestWater } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
-import { openMoney } from '@/server/money';
-import { latestCosts, moneyReport, sales, type Period } from '@/server/reports';
+import { openMoney, type Checked } from '@/server/money';
+import { correctionsToSee } from '@/server/corrections';
+import { latestCosts, moneyReport, sales, shortagesToSee, whose, type Period } from '@/server/reports';
 import { getSettings } from '@/server/settings';
 import { withoutPay } from '@/server/staff';
 import { listFuels, openDay } from '@/server/station';
 import { openAlerts, tankLevels } from '@/server/stock';
+import { correctionsSeenAction, shortagesSeenAction } from '../../actions';
 import { Approvals } from '@/ui/approvals';
 import { Over, owes } from '@/ui/credit';
+import { Form } from '@/ui/form';
 import { Out } from '@/ui/money';
-import { Code, Facts, Gauge, Low, Table, Warning } from '@/ui/parts';
+import { Code, Facts, Fold, Gauge, Low, Table, Warning } from '@/ui/parts';
 import { SalesChart } from '@/ui/sales-chart';
 import { StaffApprovals } from '@/ui/staff';
 import { alertLevel, planText, waterText } from '@/ui/tank-card';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Overview' };
+
+/** Why the money is out, when the manager wrote it down */
+const notes = (c: Checked) => c.handovers.flatMap((h) => (h.note ? [h.note.replace(/[.\s]*$/, '. ')] : [])).join('');
 
 export default async function Overview({ searchParams }: PageProps<'/overview'>) {
   const ctx = await pageCtx('approve'), day = await openDay(ctx.sql);
@@ -30,8 +36,9 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
   const { waterLimit } = await getSettings(ctx.sql), water = await latestWater(ctx.sql), wet = levels.flatMap((t) => { const text = waterText(water.find((x) => x.tankId === t.tank.id), waterLimit); return text ? [{ t, text }] : []; }), different = await countDifferences(ctx.sql);
   const low = levels.filter((t) => alertLevel(t, alerts)), odd = levels.filter((t) => t.odd), behind = day.day < dayOf(ctx.now), valued = levels.every((t) => costs.has(t.tank.id));
   const report = await moneyReport(ctx, period), last = report?.to, { moneyLimit: limit, shortFromSalary } = await getSettings(ctx.sql), soFar = await openMoney(ctx.sql, day, ctx.now);
-  // What is counted on the open day, and the last closed one. Older ones stay in the list of closed days on the Sales and cash page.
-  const out = [...soFar.checks.filter((c) => c.flagged && c.handovers.every((h) => h.confirmedAt)).map((check) => ({ day: day.day, check })), ...(report?.flagged.filter((x) => x.day === last) ?? [])];
+  // Money short on closed days stays until the owner ticks it off (M7). The open day shows what is counted so far, and money that is over by a lot shows until the next close.
+  const short = await shortagesToSee(ctx), alone = await correctionsToSee(ctx);
+  const out = [...soFar.checks.filter((c) => (c.short || c.flagged) && c.handovers.length && c.handovers.every((h) => h.confirmedAt)).map((check) => ({ day: day.day, check })), ...(report?.flagged.filter((x) => x.day === last && !x.check.short) ?? [])];
   const credit = await accounts(ctx), owing = credit.filter((a) => a.owed !== 0).sort((a, b) => b.owed - a.owed), watch = credit.filter((a) => a.over || a.late), noLimit = credit.filter((a) => a.active && a.limit == null), noPay = await withoutPay(ctx.sql, ctx.now);
   const unpriced = soFar.fuels.filter((f) => f.price == null).map((f) => f.fuel);
   const href = (p: Period, f: number | null) => `/overview?period=${p}${f ? `&fuel=${f}` : ''}`;
@@ -42,13 +49,26 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
       <StaffApprovals ctx={ctx} />
       <section className="card">
         <h2>Needs attention</h2>
-        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && !out.length && !unpriced.length && !watch.length && !noLimit.length && !noPay.length && <p>Nothing right now.</p>}
+        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && !out.length && !short && !alone.length && !unpriced.length && !watch.length && !noLimit.length && !noPay.length && <p>Nothing right now.</p>}
         <ul className="list">
           {behind && <li><b>{plainDay(day.day)} is not closed yet</b><span>The figures below are only as fresh as the last readings.</span></li>}
           {low.map((t) => <li key={t.tank.id}><div className="title"><Low level={alertLevel(t, alerts)} /><h3>{t.tank.fuel}</h3></div><span>{litres(t.check.usable)} L of usable fuel left, {lasts(t.check.daysLeft)} of sales. {planText(t, alerts)} These are estimates, and the tank may hold less.</span></li>)}
           {odd.map((t) => <li key={`o${t.tank.id}`}><p className="warn"><Warning />The figures for {t.tank.fuel} can’t be right: about {litres(t.now)} L is {t.odd === 'over' ? 'more than the tank may hold' : 'below the dead stock'}.</p></li>)}
           {unpriced.length > 0 && <li><b>There is no price for {unpriced.join(' and ')}</b><span>Sales can’t be worked out in rupees without it. <Link href="/sales">Open Sales and cash</Link></span></li>}
-          {out.map(({ day: d, check: c }) => <li key={`m${d}${c.keys.join()}`}><div className="title"><Out v={c.difference} flagged /><h3>{c.handovers.map((h) => h.operator).filter((x, i, all) => all.indexOf(x) === i).join(' and ')}</h3></div><span>{plainDay(d)}, {c.name}. {c.handovers.some((h) => h.note) ? c.handovers.flatMap((h) => (h.note ? [h.note.replace(/[.\s]*$/, '.')] : [])).join(' ') : 'No reason written down yet.'} <Link href="/sales">Open Sales and cash</Link></span></li>)}
+          {out.map(({ day: d, check: c }) => <li key={`m${d}${c.keys.join()}`}><div className="title"><Out v={c.difference} flagged={c.flagged} /><h3>{c.handovers.map((h) => h.operator).filter((x, i, all) => all.indexOf(x) === i).join(' and ')}</h3></div><span>{plainDay(d)}, {c.name}. {notes(c)}<Link href="/sales">Open Sales and cash</Link></span></li>)}
+          {short && <li>
+            <div className="title"><Over>{money(round2(short.list.reduce((a, x) => a - x.check.difference!, 0)))} short</Over><h3>{short.list.length === 1 ? 'One shift' : `${short.list.length} shifts`}, up to {plainDay(short.upTo)}</h3></div>
+            <span>{short.list.slice(0, 3).map(({ day: d, check: c }) => `${plainDay(d)}, ${whose(c).name}: ${money(-c.difference!)}. ${notes(c)}`).join('')}{short.list.length > 3 && `And ${short.list.length - 3} more.`}</span>
+            <div className="folds">
+              {short.list.length > 3 && <Fold title="Show all" look="link"><Table head={['Day', 'Operator', 'Shift', 'Short']} numeric={[3]} rows={short.list.map(({ day: d, check: c }) => ({ key: `${d} ${c.keys.join()}`, cells: [plainDay(d), whose(c).name, c.name, <Out key="o" v={c.difference} flagged={c.flagged} />] }))} /></Fold>}
+              <Link href="/sales/operators">Money short, by operator</Link><Form action={shortagesSeenAction} hidden={{ upTo: short.upTo }} submit="I have seen this" look="secondary" className="" />
+            </div>
+          </li>}
+          {alone.length > 0 && <li>
+            <h3>{alone.length === 1 ? 'The manager corrected a closed day' : `The manager made ${alone.length} corrections on closed days`}</h3>
+            {alone.map((c) => <span key={c.id}>{c.summary.replace(/[.\s]*$/, '.')} {c.reason.replace(/[.\s]*$/, '.')} <span className="quiet">{c.by}, {moment(c.at)}</span></span>)}
+            <Form action={correctionsSeenAction} hidden={{ upTo: alone[0].id }} submit="I have seen this" look="secondary" className="" />
+          </li>}
           {watch.map((a) => <li key={`k${a.id}`}><div className="title">{a.over && <Over>Over the limit</Over>}{a.late > 0 && <Over>Late bill</Over>}<h3>{a.name}</h3></div><span>Owes {money(a.owed)}{a.limit != null && `, and the limit is ${money(a.limit)}`}. {a.late > 0 && `${money(a.late)} was to be paid by ${plainDay(a.bills.find((b) => b.late)!.dueOn)}. `}<Link href={`/credit/${a.id}`}>Open the customer</Link></span></li>)}
           {noLimit.length > 0 && <li><b>{noLimit.length === 1 ? 'A credit customer has' : `${noLimit.length} credit customers have`} no limit yet: {noLimit.map((a) => a.name).join(', ')}</b><span>Operators have to ask the manager first until you set it. <Link href={noLimit.length === 1 ? `/credit/${noLimit[0].id}` : '/credit'}>Set the limit</Link></span></li>}
           {noPay.length > 0 && <li><b>The pay is not set yet for {noPay.map((p) => p.name).join(', ')}</b><span>Salaries can’t be worked out without it. <Link href={noPay.length === 1 ? `/staff/${noPay[0].id}` : '/staff'}>Set the pay</Link></span></li>}
@@ -102,7 +122,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
         <section className="card">
           <h3>Money short and over, by operator</h3>
           <Table head={['Operator', 'Shifts', 'Short', 'Over']} numeric={[1, 2, 3]} empty="No money has been counted on these days." rows={report.operators.map((o) => ({ key: o.id, cells: [o.name, o.shifts, o.short ? money(o.short) : '0', o.over ? money(o.over) : '0'] }))} />
-          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. {shortFromSalary ? 'When it is short by more than that, all of it comes off the salary.' : 'This only shows the differences. Nothing is taken from anyone’s salary.'}</p>
+          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. {shortFromSalary ? 'When it is short by more than that, all of it comes off the salary.' : 'This only shows the differences. Nothing is taken from anyone’s salary.'} <Link href="/sales/operators">Compare the months</Link></p>
         </section>
       </div>}
 

@@ -7,6 +7,7 @@ import { closingBlockers, dailyResults } from '@/server/closing';
 import { moneyBlockers } from '@/server/money';
 import { dayDips, METER_EVENTS, nozzleStates, type EntryRow, type NozzleState } from '@/server/readings';
 import { getSettings } from '@/server/settings';
+import { unpaidSameDay } from '@/server/slips';
 import { NO_READINGS, shiftSales, turnsOf, type ShiftSales } from '@/server/shift-readings';
 import { hours, type DayShift } from '@/server/shifts';
 import { closedDays, listFuels, openDay, type Fuel } from '@/server/station';
@@ -52,7 +53,7 @@ function ShiftTable({ sales, fuels }: { sales: ShiftSales[]; fuels: Fuel[] }) {
 export default async function Closing() {
   const ctx = await pageCtx('closeDay'), day = await openDay(ctx.sql);
   if (!day) return <><h1>Closing</h1><p className="card">Enter the starting figures on the Setup page first.</p></>;
-  const settings = await getSettings(ctx.sql), states = await nozzleStates(ctx.sql, day), blockers = await closingBlockers(ctx, day), moneyLeft = blockers.length > 0 && (await moneyBlockers(ctx, day)).length > 0, stock = await currentStock(ctx.sql), dips = await dayDips(ctx.sql, day.id);
+  const settings = await getSettings(ctx.sql), states = await nozzleStates(ctx.sql, day), blockers = await closingBlockers(ctx, day), unpaid = (await unpaidSameDay(ctx.sql)).some((s) => s.dayId === day.id), moneyLeft = blockers.length > 0 && (await moneyBlockers(ctx, day)).length > Number(unpaid), stock = await currentStock(ctx.sql), dips = await dayDips(ctx.sql, day.id);
   const today = dayOf(ctx.now), closed = await closedDays(ctx.sql, RECENT_DAYS), turns = turnsOf(day, states, ctx.now, settings.closingTime), missing = turns.some((t) => t.status === 'open'), isOwner = ctx.user.role === 'owner';
   const early = day.day === today && timeOf(ctx.now) < settings.closingTime, results = closed.length ? await dailyResults(ctx, 14) : [];
   const recent: { day: string; states: NozzleState[]; sales: ShiftSales[] }[] = [], fuels = await listFuels(ctx.sql), sales = await shiftSales(ctx, turns);
@@ -74,6 +75,7 @@ export default async function Closing() {
           <ul>{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
           {missing && day.day <= today && <Link className="button secondary" href="/readings">Enter readings</Link>}
           {moneyLeft && <Link className="button secondary" href="/sales">Open Sales and cash</Link>}
+          {unpaid && <Link className="button secondary" href="/credit">Open Credit customers</Link>}
           {unread.length > 0 && <div className="folds">{unread.map((t) => (
             <Fold key={t.shift!.id} title={`No readings for ${t.name}?`} look="link">
               <p>Then this shift no longer holds up the close. Anything it sold counts in the next readings of {t.pump}.</p>
@@ -82,7 +84,7 @@ export default async function Closing() {
           ))}</div>}
         </> : <>
           <h2>{plainDay(day.day)} is ready to close</h2>
-          <p>Check the meter readings and the money first. {settings.closedMeterCorrections ? 'After the day is closed, only the owner can approve a correction.' : 'They can’t be corrected after the day is closed.'}</p>
+          <p>Check the meter readings and the money first. {settings.closedMeterCorrections ? 'After the day is closed, the owner has to approve a correction of a meter reading.' : 'They can’t be corrected after the day is closed.'}</p>
           {!dry && <p className="warn"><Warning />The water check for {plainDay(day.day)} is not in yet. Save it below before you close.</p>}
           {early && <p className="warn">It is {clock(timeOf(ctx.now))}. The day normally closes at {clock(settings.closingTime)}, and anything sold after this close counts for the next day.</p>}
           <Form action={closeDayAction} hidden={{ id: day.id }} submit={`Close ${plainDay(day.day)}`} />

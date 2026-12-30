@@ -18,7 +18,7 @@ export type SettingName =
   | 'water_limit_cm'
   | 'closed_meter_corrections'
   | 'money_difference_rupees'
-  | 'bill_due_days'
+  | 'vat_percent'
   | 'epf_staff_pct'
   | 'epf_station_pct'
   | 'etf_pct'
@@ -84,12 +84,12 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
     rule: 'C11', status: 'Confirmed', kind: 'switch', value: 'on',
   },
   money_difference_rupees: {
-    label: 'Money short or over', help: 'When the money of a shift is out by more than this, the manager writes down why and the owner sees a warning.',
+    label: 'Money short or over', help: 'When the money of a shift is out by more than this, the manager writes down why. The owner sees every shift that is short, also below this.',
     rule: 'M7', status: 'Confirmed', kind: 'number', unit: 'rupees', min: 0, max: 100_000, value: '100',
   },
-  bill_due_days: {
-    label: 'Days to pay a bill', help: 'A bill of a credit customer is late when it is not paid this many days after it was made. Bills that are already made keep their date.',
-    rule: 'K6', status: 'Proposal', kind: 'whole', unit: 'days', min: 0, max: 120, value: '14',
+  vat_percent: {
+    label: 'VAT on a tax invoice', help: 'The fuel price already holds this VAT. It is shown apart on a tax invoice. Invoices that are already made keep theirs.',
+    rule: 'K15', status: 'Confirmed', kind: 'number', unit: 'percent', min: 0, max: 50, value: '18',
   },
   // EPF and ETF as the EPF Department and the ETF Board gave them on 30 December 2026: epf.lk and etfb.lk
   epf_staff_pct: {

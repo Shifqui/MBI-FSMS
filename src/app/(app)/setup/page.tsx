@@ -6,8 +6,9 @@ import { hours, shiftsFrom, type Shift } from '@/server/shifts';
 import { listFuels, listNozzles, listTanks, openDay, type Fuel, type Tank } from '@/server/station';
 import { openingReadings } from '@/server/readings';
 import { hasClosedDay, waitingCorrections } from '@/server/corrections';
+import { INVOICE_CODE } from '@/server/tax-invoices';
 import { Field, Form } from '@/ui/form';
-import { Code, Fold } from '@/ui/parts';
+import { Code, Facts, Fold } from '@/ui/parts';
 import { addHolidayAction, addNozzleAction, addPumpAction, askCorrectionAction, correctStartReadingAction, letterheadAction, removeHolidayAction, saveFuelAction, saveTankAction, setShiftsAction, startStationAction, switchOffAction } from '../../actions';
 import { pageCtx } from '../../session';
 
@@ -131,10 +132,10 @@ export default async function Setup() {
       </section>
 
       <section className="card">
-        <h2>Address on the bills</h2>
-        <p>Printed at the top of the bills for credit customers, under the name {top.name}.</p>
-        <p>{top.address || top.phone ? [top.address, top.phone].filter(Boolean).join(', ') : <span className="quiet">Nothing entered yet.</span>}</p>
-        <Fold title="Change" look="link"><Form action={letterheadAction} submit="Save"><div className="fields"><Field label="Address" name="address" value={top.address ?? undefined} /><Field label="Phone" name="phone" value={top.phone ?? undefined} /></div></Form></Fold>
+        <h2>Bills and tax invoices</h2>
+        <p>This is printed at the top of the bills for credit customers. A tax invoice also needs the VAT number.</p>
+        <Facts wide items={[['Name', top.name], ['Address', top.address ?? 'Not entered yet'], ['Phone', top.phone ?? 'Not entered yet'], ['VAT number', top.vatNo ?? 'Not entered yet'], ['Name on tax invoices', top.vatName ?? top.name], ['Place of supply', top.supplyPlace ?? 'Not entered yet'], ['Code in the invoice numbers', top.invoiceCode ?? INVOICE_CODE], ['Last number used before the system', top.lastInvoice || 'None']]} />
+        <Fold title="Change" look="link"><Form action={letterheadAction} submit="Save"><div className="fields"><Field label="Name" name="name" value={top.name} /><Field label="Address" name="address" value={top.address ?? undefined} /><Field label="Phone" name="phone" value={top.phone ?? undefined} /><Field label="VAT number" name="vatNo" value={top.vatNo ?? undefined} hint="9 digits, from the VAT certificate" /><Field label="Name on the VAT certificate" name="vatName" value={top.vatName ?? undefined} hint={`Leave empty if it is ${top.name}.`} /><Field label="Code in the invoice numbers" name="invoiceCode" value={top.invoiceCode ?? undefined} hint={`Letters and numbers. Without one it is ${INVOICE_CODE}.`} /><Field label="Last number before the system" name="lastInvoice" numeric value={top.lastInvoice || undefined} hint="Only the number at the end, such as 14. The system goes on from it." /><Field label="Place of supply" name="supplyPlace" value={top.supplyPlace ?? undefined} hint="The town, for tax invoices" /></div></Form></Fold>
       </section>
 
       <section className="card">
