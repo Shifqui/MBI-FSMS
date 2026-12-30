@@ -23,7 +23,7 @@ export default async function MyWork() {
       <section className="card">
         <h2>{monthName(`${today.slice(0, 7)}-01`)} so far</h2>
         <p>{workText(own.month, own.person.atPumps)}</p>
-        <Facts wide items={[['Paid leave used this year', `${own.leave.used}`], ...(own.leave.left == null ? [] : [['Paid leave left', `${own.leave.left}`] as [string, string]]), ...(left ? [['Advance to be taken off', money(left)] as [string, string]] : [])]} />
+        <Facts wide items={[...(own.leave.used || own.leave.left ? [['Paid leave used this year', `${own.leave.used}`] as [string, string]] : []), ...(own.leave.left ? [['Paid leave left', `${own.leave.left}`] as [string, string]] : []), ...(left ? [['Advance to be taken off', money(left)] as [string, string]] : [])]} />
         <p className="quiet">If this is wrong, tell the manager before the month is over.</p>
       </section>
       <section className="card"><h2>My salaries</h2><SlipTable rows={await ownSalaries(ctx)} /></section>

@@ -13,7 +13,7 @@ import { addCustomer, enterPayment, makeBills, setLetterhead } from '@/server/ac
 import { countMoney, enterMoney } from '@/server/handovers';
 import { keyOf, openMoney, setPrice } from '@/server/money';
 import { addAttendance, saveAttendance, savePlan } from '@/server/roster';
-import { addExtra, approveSalaries, decideAdvance, enterAdvance, paySalaries, salaryMonth, sendSalaries } from '@/server/salaries';
+import { addExtra, approveSalaries, enterAdvance, paySalaries, salaryMonth, sendSalaries } from '@/server/salaries';
 import { dayShifts, shiftsFrom } from '@/server/shifts';
 import { addSlip } from '@/server/slips';
 import { addPerson, setPay } from '@/server/staff';
@@ -45,49 +45,50 @@ const third = await as(owner, (c) => addUser(c, { name: 'Third Operator', userna
 // Pump 1 has another operator in the morning and in the evening. One person runs Pumps 2 and 3 in the peak shifts.
 type Turn = { pumpId: number; starts: string };
 const usual = (s: Turn) => (s.pumpId !== 1 ? second : s.starts < '12:00' ? operator : third);
-// On three days someone does not come, and someone else takes the shift. The days are counted from the start of last month.
+// On three days someone else takes a shift: twice because a person is absent, and once because two people swapped. The days are counted from the start of last month.
 const count = (day: string) => daysBetween(lastMonth, day);
-const away: Record<number, { who: User; from: string; to: string; hours: number; status: 'absent' | 'leave'; instead: User }> = {
-  8: { who: second, from: '16:00', to: '20:30', hours: 4.5, status: 'absent', instead: operator }, 17: { who: third, from: '13:30', to: '21:30', hours: 8, status: 'absent', instead: operator }, 35: { who: operator, from: '05:00', to: '13:30', hours: 8.5, status: 'leave', instead: third },
+const away: Record<number, { who: User; from: string; to: string; status: 'absent' | 'swapped'; instead: User; as: 'cover' | 'present' }> = {
+  8: { who: second, from: '16:00', to: '20:30', status: 'absent', instead: operator, as: 'cover' }, 17: { who: third, from: '13:30', to: '21:30', status: 'absent', instead: operator, as: 'cover' }, 35: { who: operator, from: '05:00', to: '13:30', status: 'swapped', instead: third, as: 'present' },
 };
 const worker = (s: Turn, day: string) => { const a = away[count(day)]; return a && a.who === usual(s) && a.from === s.starts ? a.instead : usual(s); };
 
 // The staff list, the plan and the attendance
 const staff: Record<string, number> = {};
 const hire = async (name: string, job: string, works: 'pumps' | 'day', userId: number | '', pay: Record<string, unknown>) => {
-  staff[name] = (await as(manager, (c) => addPerson(c, { name, job, works, userId, startedOn: addDays(lastMonth, -200), epfNo: pay.epf === 'no' ? '' : `S/${Object.keys(staff).length + 1}` }))).id;
-  await as(owner, (c) => setPay(c, staff[name], { from: lastMonth, epf: 'yes', leaveDays: 14, ...pay }));
+  staff[name] = (await as(manager, (c) => addPerson(c, { name, job, works, userId, startedOn: addDays(lastMonth, -200), epfNo: '' }))).id;
+  await as(owner, (c) => setPay(c, staff[name], { from: lastMonth, epf: 'no', leaveDays: 0, ...pay }));
 };
-await hire('Sample Operator', 'Pump operator', 'pumps', operator.id, { kind: 'month', rupees: 42000, allowance: 3000, overtimeRate: 320 });
-await hire('Second Operator', 'Pump operator', 'pumps', second.id, { kind: 'shift', rupees: 950, overtimeRate: 320 });
-await hire('Third Operator', 'Pump operator', 'pumps', third.id, { kind: 'month', rupees: 42000, allowance: 3000, overtimeRate: 320 });
-await hire('Sample Manager', 'Manager', 'day', manager.id, { kind: 'month', rupees: 75000, allowance: 5000 });
-await hire('Sample Cleaner', 'Cleaner', 'day', '', { kind: 'day', rupees: 1500, leaveDays: 7 });
-const pumpShifts = await shiftsFrom(db, lastMonth), sunday = (day: string) => mondayOf(day) === addDays(day, -6);
+await hire('Sample Operator', 'Pumper', 'pumps', operator.id, { kind: 'month', rupees: 45000, dayAllowance: 300 });
+await hire('Second Operator', 'Pumper', 'pumps', second.id, { kind: 'month', rupees: 48000, dayAllowance: 300 });
+await hire('Third Operator', 'Pumper', 'pumps', third.id, { kind: 'month', rupees: 45000, dayAllowance: 300 });
+await hire('Sample Manager', 'Manager', 'day', manager.id, { kind: 'month', rupees: 75000 });
+await hire('Sample Accountant', 'Accountant', 'day', '', { kind: 'day', rupees: 2500 });
+const pumpShifts = await shiftsFrom(db, lastMonth), weekday = (day: string) => daysBetween(mondayOf(day), day), sunday = (day: string) => weekday(day) === 6;
 const planWeek = (monday: string) => {
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter((day) => day >= lastMonth);
   return as(manager, (c) => savePlan(c, { monday, ...Object.fromEntries(days.flatMap((day) => [
     ...pumpShifts.map((s) => [`shift_${day}_${s.id}`, staff[usual(s).name]]),
-    ...(sunday(day) ? [] : [[`day_${day}_${staff['Sample Manager']}`, 'on'], [`day_${day}_${staff['Sample Cleaner']}`, 'on']]),
+    ...(sunday(day) ? [] : [[`day_${day}_${staff['Sample Manager']}`, 'on'], ...(weekday(day) === 5 ? [[`day_${day}_${staff['Sample Accountant']}`, 'on']] : [])]),
   ])) }));
 };
 /** The evening of a day for the staff: who came, and the salaries of the last month once it is over */
 async function staffDay(day: string) {
   if (sunday(day)) { now = at(day, '21:00'); await planWeek(addDays(day, 1)); }
   now = at(day, '21:45');
-  const n = count(day), a = away[n], mark = (name: string, time: string, status: string, overtime: number | '' = '') => ({ [`status-${staff[name]}_${time.replace(':', '')}`]: status, [`overtime-${staff[name]}_${time.replace(':', '')}`]: overtime });
+  const n = count(day), a = away[n], mark = (name: string, time: string, status: string) => ({ [`status-${staff[name]}_${time.replace(':', '')}`]: status });
   await as(manager, (c) => saveAttendance(c, {
-    day, ...mark('Sample Operator', '05:00', 'present'), ...mark('Second Operator', '07:00', 'present'), ...mark('Second Operator', '16:00', 'present', n % 9 === 4 ? 1.5 : ''), ...mark('Third Operator', '13:30', 'present', n % 11 === 5 ? 2 : ''),
-    ...mark('Sample Manager', 'day', 'present'), ...mark('Sample Cleaner', 'day', n % 23 === 10 ? 'leave' : 'present'), ...(a && mark(a.who.name, a.from, a.status)),
+    day, ...mark('Sample Operator', '05:00', 'present'), ...mark('Second Operator', '07:00', 'present'), ...mark('Second Operator', '16:00', 'present'), ...mark('Third Operator', '13:30', 'present'),
+    ...mark('Sample Manager', 'day', 'present'), ...mark('Sample Accountant', 'day', 'present'), ...(a && mark(a.who.name, a.from, a.status)),
   }));
-  if (a) await as(manager, (c) => addAttendance(c, { day, staffId: staff[a.instead.name], time: `${a.from}-${a.to}`, status: 'present', overtime: a.hours }));
-  if (n === 12) { const [{ id }] = await as(manager, async (c) => { await enterAdvance(c, { staffId: staff['Second Operator'], rupees: 10000, givenOn: day, note: 'School books' }); return c.sql.query<{ id: number }>('select max(id)::int as id from salary_advance'); }); await as(owner, (c) => decideAdvance(c, id, true)); }
+  if (a) await as(manager, (c) => addAttendance(c, { day, staffId: staff[a.instead.name], time: `${a.from}-${a.to}`, status: a.as }));
+  const advance = { 4: ['Second Operator', 8000, 'School books'], 12: ['Third Operator', 15000, ''], 24: ['Sample Operator', 12000, ''], 34: ['Third Operator', 5000, ''], 41: ['Second Operator', 10000, ''] }[n];
+  if (advance) await as(manager, (c) => enterAdvance(c, { staffId: staff[advance[0]], rupees: advance[1], givenOn: day, note: advance[2] }));
   if (day === thisMonth) {
-    await as(manager, (c) => addExtra(c, { month: lastMonth, staffId: staff['Sample Cleaner'], direction: 'plus', rupees: 1000, reason: 'Extra cleaning of the canopy' }));
+    await as(manager, (c) => addExtra(c, { month: lastMonth, staffId: staff['Sample Manager'], direction: 'plus', rupees: 5000, reason: 'Festival bonus' }));
     await as(manager, (c) => sendSalaries(c, lastMonth));
     await as(owner, async (c) => approveSalaries(c, (await salaryMonth(c, lastMonth)).run!.id));
   }
-  if (day === addDays(thisMonth, 4)) for (const [method, names] of [['bank', ['Sample Operator', 'Third Operator', 'Sample Manager']], ['cash', ['Second Operator', 'Sample Cleaner']]] as const) {
+  if (day === addDays(thisMonth, 4)) for (const [method, names] of [['bank', ['Sample Operator', 'Third Operator', 'Sample Manager']], ['cash', ['Second Operator', 'Sample Accountant']]] as const) {
     await as(manager, async (c) => { const { run, lines } = await salaryMonth(c, lastMonth); return paySalaries(c, run!.id, { method, paidOn: day, reference: '', ...Object.fromEntries(lines.filter((l) => (names as readonly string[]).includes(l.name)).map((l) => [`line-${l.id}`, 'on'])) }); });
   }
 }
@@ -186,6 +187,6 @@ for (let d = 1; d <= DAYS; d++) {
 }
 // Today: next week has no plan yet, and one advance waits for the owner
 now = at(today, '00:30');
-await as(manager, (c) => enterAdvance(c, { staffId: staff['Third Operator'], rupees: 7500, givenOn: today, note: 'Medicine' }));
+await as(manager, (c) => enterAdvance(c, { staffId: staff['Third Operator'], rupees: 45000, givenOn: today, note: 'Medicine' }));
 await db.close();
 console.log(`Added ${daysBetween(asOf, today) - 1} sample days. Sign in as owner, manager or operator with the password ${password}`);

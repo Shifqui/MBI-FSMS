@@ -1,22 +1,28 @@
 import Link from 'next/link';
-import { STATUS_NAMES } from '@/domain/pay';
-import { addDays, clock, dayOf, isDay, longDay, monthName, monthOf, plainDay, shortDay } from '@/domain/time';
-import { attendanceOn, timesOn, unmarkedDays, weekPlan } from '@/server/roster';
-import { dueMonth } from '@/server/salaries';
-import { freeAccounts, lastSentMonth, listStaff, payText, termsIn } from '@/server/staff';
+import { can } from '@/domain/roles';
+import { STATUS_NAMES, type Status } from '@/domain/pay';
+import { money } from '@/domain/numbers';
+import { addDays, clock, dayOf, isDay, longDay, monthName, monthOf, ordinal, plainDay, shortDay } from '@/domain/time';
+import { attendanceOn, timesOn, unmarkedDays, weekPlan, type Turn } from '@/server/roster';
+import { advanceRooms, dueMonth } from '@/server/salaries';
+import { getSettings } from '@/server/settings';
+import { freeAccounts, lastSentMonth, listStaff, payText, termsIn, worksOn } from '@/server/staff';
 import { Field, Form } from '@/ui/form';
 import { Fold, Table } from '@/ui/parts';
 import { PersonFields, StaffApprovals } from '@/ui/staff';
-import { addAttendanceAction, addPersonAction, saveAttendanceAction } from '../../actions';
+import { addAttendanceAction, addPersonAction, enterAdvanceAction, saveAttendanceAction } from '../../actions';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Staff' };
 
-const STATUSES = Object.entries(STATUS_NAMES).map(([value, text]) => ({ value, text }));
+const options = (...list: Status[]) => list.map((value) => ({ value, text: STATUS_NAMES[value] }));
+/** W4: what fits the person. Someone who was not in the plan covers for someone who is absent, or has swapped with them. */
+const optionsFor = (t: Turn) => (t.planned ? options('present', 'absent', 'swapped', ...(t.leave ? ['leave' as const] : []))
+  : [...options('cover', 'present'), ...(t.status && !['cover', 'present'].includes(t.status) ? options(t.status) : []), { value: 'none', text: t.status ? 'Take out' : 'Leave out' }]);
 
 export default async function Staff({ searchParams }: PageProps<'/staff'>) {
   const ctx = await pageCtx('manageStaff'), { sql, now } = ctx, today = dayOf(now), asked = (await searchParams).day, day = isDay(asked) && asked <= today ? asked : today;
-  const people = await listStaff(sql), turns = await attendanceOn(ctx, day), unmarked = await unmarkedDays(sql, today), sent = await lastSentMonth(sql), locked = !!sent && monthOf(day) <= sent, plan = await weekPlan(ctx, today), next = await weekPlan(ctx, addDays(today, 7)), terms = await termsIn(sql, monthOf(today)), due = await dueMonth(ctx);
+  const people = await listStaff(sql), turns = await attendanceOn(ctx, day), unmarked = await unmarkedDays(sql, today), sent = await lastSentMonth(sql), locked = !!sent && monthOf(day) <= sent, plan = await weekPlan(ctx, today), next = await weekPlan(ctx, addDays(today, 7)), terms = await termsIn(sql, monthOf(today)), due = await dueMonth(ctx), rooms = await advanceRooms(ctx, today), { advanceLimit } = await getSettings(sql), isOwner = can(ctx.user.role, 'approve'), overtime = [...terms.values()].some((t) => t.overtimeRate);
   const nameOf = new Map(people.map((p) => [p.id, p.name])), begun = turns.filter((t) => t.begun), later = turns.filter((t) => !t.begun), fields = <PersonFields accounts={await freeAccounts(sql)} today={today} />;
   if (!people.length) return (
     <>
@@ -40,18 +46,18 @@ export default async function Staff({ searchParams }: PageProps<'/staff'>) {
               <li key={t.key}>
                 <div className="turn">
                   <span><b>{t.name}</b> {!t.status && <span className="tag">Not saved yet</span>}<br /><span className="quiet">{t.what}</span></span>
-                  <Field label="Attendance" name={`status-${t.key}`} value={t.status ?? t.suggest ?? undefined} empty="Choose" options={t.planned ? STATUSES : [...STATUSES, { value: 'none', text: t.status ? 'Take out' : 'Leave out' }]} />
-                  <Field label="Overtime, hours" name={`overtime-${t.key}`} numeric value={t.overtime || undefined} />
+                  <Field label="Attendance" name={`status-${t.key}`} value={t.status ?? t.suggest ?? undefined} empty="Choose" options={optionsFor(t)} />
+                  {t.overtimePaid && <Field label="Overtime, hours" name={`overtime-${t.key}`} numeric value={t.overtime || undefined} />}
                 </div>
                 {t.hint && !t.status && <span className="strong">{t.hint}</span>}
               </li>
             ))}</ul>
           </Form>}
         {later.length > 0 && <p className="quiet">Later today: {later.map((t) => `${t.name} from ${clock(t.starts!)}`).join(', ')}.</p>}
-        {!locked && <Fold title="Add someone who was not in the plan" look="link"><Form action={addAttendanceAction} hidden={{ day }} submit="Add"><div className="fields">
+        {!locked && <Fold title="Add someone who was not in the plan" look="link"><Form action={addAttendanceAction} hidden={{ day }} submit="Add"><p>When two people swapped, choose “{STATUS_NAMES.present}” here, and “{STATUS_NAMES.swapped}” for the other one. Then nobody’s pay changes.</p><div className="fields">
           <Field label="Name" name="staffId" empty="Choose a person" options={people.filter((p) => p.startedOn <= day && (!p.leftOn || p.leftOn >= day)).map((p) => ({ value: p.id, text: p.name }))} />
           <Field label="Shift" name="time" empty="Choose a shift" options={(await timesOn(sql, day)).map((t) => ({ value: t.value, text: t.text }))} />
-          <Field label="Attendance" name="status" value="present" options={STATUSES} /><Field label="Overtime, hours" name="overtime" numeric hint="An extra shift of someone who is paid by the month or by the day only counts as overtime" />
+          <Field label="Attendance" name="status" empty="Choose" options={options('cover', 'present', 'absent')} />{overtime && <Field label="Overtime, hours" name="overtime" numeric />}
         </div></Form></Fold>}
       </section>
 
@@ -63,6 +69,16 @@ export default async function Staff({ searchParams }: PageProps<'/staff'>) {
         ]} />
         {plan.empty > 0 && <p className="quiet">{plan.empty === 1 ? 'One shift' : `${plan.empty} shifts`} from today to Sunday {plan.empty === 1 ? 'has' : 'have'} nobody yet.</p>}
         <div className="buttons"><Link className="button primary" href={`/staff/plan?week=${plan.monday}`}>Plan this week</Link><Link className="button secondary" href={`/staff/plan?week=${next.monday}`}>Plan next week{next.empty > 0 && `, ${next.empty} empty`}</Link></div>
+      </section>
+
+      <section className="card">
+        <h2>Salary advances in {monthName(monthOf(today))}</h2>
+        <p>{advanceLimit.days > 0 && `Up to the ${ordinal(advanceLimit.days)}, one person can take up to ${money(advanceLimit.rupees)}. ${advanceLimit.days < 31 ? 'After that, they can take what is left of their salary. ' : ''}`}The owner approves anything above that. Advances come off the next salary.</p>
+        <Table head={['Name', 'Taken so far', isOwner ? 'The manager can still give' : 'You can still give']} numeric={[1, 2]} empty="The owner has not set anyone’s pay yet." rows={rooms.map((r) => ({ key: r.staffId, cells: [<Link key="n" href={`/staff/${r.staffId}`}>{r.name}</Link>, r.taken ? money(r.taken) : '0', money(r.alone)] }))} />
+        <Fold title="Enter an advance"><Form key={rooms.map((r) => r.taken).join()} action={enterAdvanceAction} submit="Save advance"><div className="fields">
+          <Field label="Name" name="staffId" empty="Choose a person" options={people.filter((p) => worksOn(p, today)).map((p) => ({ value: p.id, text: p.name }))} />
+          <Field label="Amount, Rs" name="rupees" numeric /><Field label="Given on" name="givenOn" type="date" value={today} max={today} /><Field label="Note" name="note" />
+        </div></Form></Fold>
       </section>
 
       <section className="card row">

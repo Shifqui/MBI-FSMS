@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { addDays, dayOf, isDay, mondayOf, plainDay, shortDay } from '@/domain/time';
-import { weekPlan } from '@/server/roster';
+import { REPEAT_WEEKS, weekPlan } from '@/server/roster';
 import { worksOn } from '@/server/staff';
-import { Choice, Form } from '@/ui/form';
-import { copyWeekAction, savePlanAction } from '../../../actions';
+import { Choice, Field, Form } from '@/ui/form';
+import { Fold } from '@/ui/parts';
+import { copyWeekAction, repeatWeekAction, savePlanAction } from '../../../actions';
 import { pageCtx } from '../../../session';
 
 export const metadata = { title: 'Plan the shifts' };
@@ -33,6 +34,7 @@ export default async function Plan({ searchParams }: PageProps<'/staff/plan'>) {
               </tbody>
             </table></div>
           </Form>
+          <Fold title="Use this plan for the next weeks too" look="link"><Form action={repeatWeekAction} hidden={{ monday: plan.monday }} submit="Fill the next weeks"><p>Save this week first. Shifts that already have someone stay as they are, and you can still change any day later.</p><Field label="For how long" name="weeks" value={4} options={REPEAT_WEEKS.map((n) => ({ value: n, text: n === 1 ? 'The next week' : `The next ${n} weeks` }))} /></Form></Fold>
         </>}
       </section>
       <Link className="button secondary" style={{ alignSelf: 'flex-start' }} href="/staff">Back to Staff</Link>

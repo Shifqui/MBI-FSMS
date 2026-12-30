@@ -1,29 +1,39 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { partOfMonth, salary, tally, type Mark, type Pay, type PayRules, type Work } from '@/domain/pay';
+import { coverValue, partOfMonth, salary, tally, type Mark, type Pay, type PayRules, type Work } from '@/domain/pay';
 import { addMonths, mondayOf, monthEnd } from '@/domain/time';
 import type { User } from '@/server/context';
+import { closeDay } from '@/server/closing';
+import { askCorrection } from '@/server/corrections';
 import { enterMoney, shiftsToHandOver } from '@/server/handovers';
-import { addAttendance, attendanceOn, copyWeek, leaveOf, ownWork, saveAttendance, savePlan, timesOn, unmarkedDays, weekPlan } from '@/server/roster';
-import { addExtra, advanceLeft, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, dueMonth, enterAdvance, findSalarySlip, ownSalaries, paySalaries, salariesOf, salaryMonth, sendSalaries, takeBackSalaries, waitingAdvances } from '@/server/salaries';
+import { addAttendance, attendanceOn, copyWeek, leaveOf, ownWork, repeatWeek, saveAttendance, savePlan, timesOn, unmarkedDays, weekPlan } from '@/server/roster';
+import { addExtra, advanceLeft, advanceRooms, advancesOf, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, dueMonth, enterAdvance, findSalarySlip, ownSalaries, paySalaries, salariesOf, salaryMonth, sendSalaries, shortOf, takeBackSalaries, waitingAdvances } from '@/server/salaries';
+import { setPrice } from '@/server/money';
 import { changeSetting } from '@/server/settings';
 import { saveShift } from '@/server/shift-readings';
 import { addPerson, changePerson, listStaff, payMonths, setLastDay, setPay, termsOf, withoutPay } from '@/server/staff';
-import { openDay } from '@/server/station';
+import { openDay, startStation } from '@/server/station';
 import { addUser } from '@/server/users';
-import { newStation, refused, start, type World } from './helpers';
+import { newStation, PRICES, readAll, refused, START, start, withoutShifts, type World } from './helpers';
 
-const RULES: PayRules = { monthDays: 30, epfStaff: 8, epfStation: 12, etf: 3 };
-const pay = (over: Partial<Pay> = {}): Pay => ({ kind: 'month', rupees: 45000, allowance: 0, overtimeRate: 0, epf: true, ...over });
+const RULES: PayRules = { monthDays: 30, dayAllowanceInSalary: true, epfStaff: 8, epfStation: 12, etf: 3 };
+const pay = (over: Partial<Pay> = {}): Pay => ({ kind: 'month', rupees: 45000, allowance: 0, dayAllowance: 0, overtimeRate: 0, epf: true, ...over });
 const mark = (day: string, starts: string | null, ends: string | null, status: Mark['status'] = 'present', overtime = 0): Mark => ({ day, starts, ends, status, overtime });
-const work = (over: Partial<Work> = {}): Work => ({ days: 0, shifts: 0, leaveDays: 0, leaveShifts: 0, absentDays: 0, overtimeHours: 0, ...over });
-const work1 = (x: Partial<Parameters<typeof salary>[0]>) => salary({ pay: pay(), work: work(), part: 1, plus: 0, minus: 0, owed: 0, rules: RULES, ...x });
+const work = (over: Partial<Work> = {}): Work => ({ days: 0, shifts: 0, leaveDays: 0, leaveShifts: 0, absentDays: 0, coverDays: 0, presentDays: 0, overtimeHours: 0, ...over });
+const work1 = (x: Partial<Parameters<typeof salary>[0]>) => salary({ pay: pay(), work: work(), part: 1, plus: 0, minus: 0, short: 0, owed: 0, rules: RULES, ...x });
 
 describe('counting the work (W5)', () => {
   it('counts shifts at the same time once, and parts of a day', () => {
     const peak = tally([mark('2026-12-01', '07:00', '11:00', 'present', 1.5), mark('2026-12-01', '16:00', '20:30', 'absent'), mark('2026-12-02', '05:00', '13:30'), mark('2026-12-02', '13:30', '21:30'), mark('2026-12-03', null, null, 'leave')]);
-    expect(peak).toEqual({ days: 1.5, shifts: 3, leaveDays: 1, leaveShifts: 1, absentDays: 0.5, overtimeHours: 1.5 });
+    expect(peak).toEqual({ days: 1.5, shifts: 3, leaveDays: 1, leaveShifts: 1, absentDays: 0.5, coverDays: 0, presentDays: 2, overtimeHours: 1.5 });
     // Pump 1 all morning and Pump 2 in between is one shift, also when one of the two was not worked
     expect(tally([mark('2026-12-01', '05:00', '13:30', 'absent'), mark('2026-12-01', '07:00', '11:00')])).toMatchObject({ days: 1, shifts: 1, absentDays: 0 });
+  });
+
+  it('counts a covered shift as a day or half a day more, and leaves swapped shifts out of the pay', () => {
+    expect([coverValue({ starts: '05:00', ends: '13:30' }), coverValue({ starts: '07:00', ends: '11:00' }), coverValue({ starts: null, ends: null })]).toEqual([1, 0.5, 1]);
+    // Works the morning of Pump 1, and covers the peak of Pumps 2 and 3 at the same time and the evening of Pump 1
+    expect(tally([mark('2026-12-01', '05:00', '13:30'), mark('2026-12-01', '07:00', '11:00', 'cover'), mark('2026-12-01', '13:30', '21:30', 'cover')])).toMatchObject({ days: 1, shifts: 3, coverDays: 1.5, presentDays: 1, absentDays: 0 });
+    expect(tally([mark('2026-12-01', '05:00', '13:30', 'swapped'), mark('2026-12-02', '13:30', '21:30', 'cover')])).toMatchObject({ days: 0, shifts: 1, coverDays: 1, presentDays: 1, absentDays: 0 });
   });
 
   it('knows the part of a month a person was employed for', () => {
@@ -35,10 +45,29 @@ describe('counting the work (W5)', () => {
   });
 });
 
-describe('a salary (W6 to W9)', () => {
+describe('a salary (W6 to W9, W15)', () => {
   it('takes off days without pay, EPF and the advance, and leaves overtime and bonuses out of EPF', () => {
     const s = work1({ pay: pay({ allowance: 3000, overtimeRate: 300 }), work: work({ absentDays: 1.5, overtimeHours: 4 }), plus: 2000, minus: 500, owed: 10000 });
-    expect(s).toEqual({ base: 42750, allowance: 3000, overtime: 1200, plus: 2000, minus: 500, epfBase: 45750, epfStaff: 3660, epfStation: 5490, etf: 1372.5, advance: 10000, net: 34790 });
+    expect(s).toEqual({ base: 42750, allowance: 2850, cover: 0, overtime: 1200, dayAllowance: 0, plus: 2000, minus: 500, epfBase: 45600, epfStaff: 3648, epfStation: 5472, etf: 1368, short: 0, advance: 10000, net: 34652 });
+  });
+
+  it('pays one thirtieth of the gross salary for a covered shift, as much as the one who was absent loses', () => {
+    const p = pay({ allowance: 3000, epf: false }), covers = work1({ pay: p, work: work({ coverDays: 1 }) }), absent = work1({ pay: p, work: work({ absentDays: 1 }) });
+    expect([covers.cover, covers.net, absent.net]).toEqual([1600, 49600, 46400]);
+    expect(work1({ pay: pay({ kind: 'day', rupees: 1500 }), work: work({ days: 10, coverDays: 0.5 }) })).toMatchObject({ base: 15000, cover: 750 });
+    expect(work1({ pay: pay({ kind: 'shift', rupees: 900 }), work: work({ shifts: 11, coverDays: 1 }) })).toMatchObject({ base: 9900, cover: 0 });
+  });
+
+  it('adds the refreshment money for each day the person came, or leaves it out when it is given in cash', () => {
+    const x = { pay: pay({ dayAllowance: 300 }), work: work({ presentDays: 28 }) };
+    expect(work1(x)).toMatchObject({ dayAllowance: 8400, epfBase: 53400, net: 49128 });
+    expect(work1({ ...x, rules: { ...RULES, dayAllowanceInSalary: false } })).toMatchObject({ dayAllowance: 0, epfBase: 53400, net: 40728 });
+  });
+
+  it('takes off money short before an advance, never more than there is, and gives back what was too much', () => {
+    expect(work1({ short: 400, owed: 5000 })).toMatchObject({ short: 400, advance: 5000, net: 36000 });
+    expect(work1({ short: 50000, owed: 5000 })).toMatchObject({ short: 41400, advance: 0, net: 0 });
+    expect(work1({ short: -250 })).toMatchObject({ short: -250, net: 41650 });
   });
 
   it('is worked out from the days or the shifts, with paid leave', () => {
@@ -74,8 +103,11 @@ const allPay = async () => { await setsPay(kamal); await setsPay(nimal, { kind: 
 const plan = (cells: Record<string, unknown>, day = D1, who = w.manager) => w.as(who, (c) => savePlan(c, { monday: mondayOf(day), ...cells }));
 const marks = (day: string, input: Record<string, unknown>, who = w.manager) => w.as(who, (c) => saveAttendance(c, { day, ...input }));
 const send = (who = w.manager, month = DEC) => w.as(who, (c) => sendSalaries(c, month));
+/** For everything that has nothing to do with money short, so that the days of the month don’t have to be closed */
+const withoutShort = () => w.as(w.owner, (c) => changeSetting(c, 'short_from_salary', null, 'off'));
 /** Kamal works the mornings of Pump 1 on two days, Nimal one peak shift on Pumps 2 and 3, and Sunil one day. Everything is marked, and it is January. */
 const december = async () => {
+  await withoutShort();
   await allPay();
   await plan({ [`shift_${D1}_1`]: kamal, [`shift_${D2}_1`]: kamal, [`shift_${D1}_3`]: nimal, [`shift_${D1}_5`]: nimal, [`day_${D1}_${sunil}`]: 'on' });
   w.clock(D2, '20:00');
@@ -138,6 +170,18 @@ describe('the plan (W3)', () => {
     await refused(w.as(w.manager, (c) => copyWeek(c, '2026-12-08')));
   });
 
+  it('can stay the same for weeks', async () => {
+    await plan({ [`shift_${D1}_1`]: kamal, [`shift_${D2}_1`]: kamal, [`day_${D2}_${sunil}`]: 'on' });
+    await plan({ [`shift_2026-12-15_1`]: nimal }, '2026-12-15');
+    await w.as(w.manager, (c) => setLastDay(c, kamal, '2026-12-22'));
+    const again = (weeks: unknown) => w.as(w.manager, (c) => repeatWeek(c, { monday: D1, weeks }));
+    expect((await refused(again(99))).fields.weeks).toBeTruthy();
+    // Three shifts a week, without the one that Nimal already has, and without Kamal after the last working day
+    expect(await again(4)).toEqual({ filled: 8, upTo: '2027-01-03' });
+    expect((await weekPlan(ctx(), '2026-12-15')).shifts[0].cells.slice(1, 3).map((c) => c?.staffId)).toEqual([nimal, kamal]);
+    await refused(again(4));
+  });
+
   it('tells who most likely worked a shift that no operator has read', async () => {
     await plan({ [`shift_${D1}_3`]: nimal });
     w.clock(D1, '11:05');
@@ -170,7 +214,7 @@ describe('attendance (W4, W14)', () => {
     const { id } = (await openDay(w.db))!;
     await w.as(w.operator, (c) => enterMoney(c, { dayId: id, cash: 160000, card: 0, 'shift-2-3': 'on' }));
     expect((await attendanceOn(ctx(), D1)).map((t) => [t.name, t.planned, t.suggest, t.hint])).toEqual([
-      ['Kamal', false, 'present', 'Not in the plan, but handed over the money of this shift.'], ['Nimal', true, null, 'Kamal handed over the money of this shift.']]);
+      ['Kamal', false, null, 'Not in the plan, but handed over the money of this shift.'], ['Nimal', true, null, 'Kamal handed over the money of this shift.']]);
     await marks(D1, { [`status-${kamal}_0700`]: 'present', [`status-${nimal}_0700`]: 'absent' });
     await marks(D1, { [`status-${kamal}_0700`]: 'none', [`status-${nimal}_0700`]: 'absent' });
     expect((await w.db.query('select staff_id from attendance where cancelled_at is null')).length).toBe(1);
@@ -183,6 +227,19 @@ describe('attendance (W4, W14)', () => {
     await add({ overtime: 1.5 });
     expect((await refused(add({}))).fields.staffId).toContain('already in the list');
     expect((await attendanceOn(ctx(), D1)).map((t) => [t.what, t.planned, t.status, t.overtime])).toEqual([['Pump 2 and Pump 3, 7:00 AM to 11:00 AM', false, 'present', 1.5]]);
+  });
+
+  it('knows a shift that was covered from one that was swapped', async () => {
+    await setsPay(kamal, { leaveDays: 0 }); await setsPay(nimal, { leaveDays: 0 });
+    await plan({ [`shift_${D1}_1`]: kamal, [`shift_${D1}_2`]: nimal, [`shift_${D2}_1`]: kamal, [`shift_${D2}_2`]: nimal });
+    w.clock(D2, '22:00');
+    expect((await refused(marks(D1, { [`status-${kamal}_0500`]: 'cover' }))).fields[`status-${kamal}_0500`]).toContain('their own shift');
+    expect((await refused(marks(D1, { [`status-${kamal}_0500`]: 'leave' }))).message).toContain('no paid leave left');
+    const adds = (day: string, status: string) => w.as(w.manager, (c) => addAttendance(c, { day, staffId: nimal, time: '05:00-13:30', status }));
+    await marks(D1, { [`status-${kamal}_0500`]: 'absent', [`status-${nimal}_1330`]: 'present' }); await adds(D1, 'cover');
+    await marks(D2, { [`status-${kamal}_0500`]: 'swapped', [`status-${nimal}_1330`]: 'present' }); await adds(D2, 'present');
+    const { lines } = await salaryMonth(ctx(), DEC);
+    expect(lines.map((l) => [l.name, l.absentDays, l.coverDays, l.shifts, l.presentDays, l.base, l.cover])).toEqual([['Kamal', 1, 0, 0, 0, 43500, 0], ['Nimal', 0, 1, 4, 2, 45000, 1500]]);
   });
 
   it('gives no more paid leave than the owner has set', async () => {
@@ -200,18 +257,43 @@ describe('attendance (W4, W14)', () => {
 describe('salary advances (W9)', () => {
   const advance = (who = w.manager, over: Record<string, unknown> = {}) => w.as(who, (c) => enterAdvance(c, { staffId: kamal, rupees: '5,000', givenOn: D1, ...over }));
 
-  it('count once the owner approves them', async () => {
+  it('are given by the manager within the limits, and the owner decides about the rest', async () => {
     await refused(advance(w.operator));
-    expect(Object.keys((await refused(advance(w.manager, { rupees: '', givenOn: D2 }))).fields)).toEqual(['rupees', 'givenOn']);
-    expect((await advance()).waiting).toBe(true);
+    expect(Object.keys((await refused(advance(w.manager, { rupees: '', givenOn: '2026-12-31' }))).fields)).toEqual(['rupees', 'givenOn']);
+    expect((await advance()).why).toBe('The pay is not set yet.');
+    await setsPay(kamal, { epf: 'no' });
+    const [first] = await waitingAdvances(ctx());
+    await w.as(w.owner, (c) => decideAdvance(c, first.id, true));
+    // Rs 5,000 is taken. Up to the 20th, Rs 20,000 is the limit for one person.
+    expect((await advance(w.manager, { rupees: 15000 })).why).toBeNull();
+    expect((await advanceRooms(ctx(), D1))[0]).toMatchObject({ taken: 20000, salaryLeft: 25000, alone: 0 });
+    expect((await advance(w.manager, { rupees: 1 })).why).toContain('more than Rs 20,000 in the first 20 days');
+    w.clock('2026-12-21', '10:00');
+    expect((await advanceRooms(ctx(), '2026-12-21'))[0]).toMatchObject({ taken: 20001, salaryLeft: 24999, alone: 24999 });
+    expect((await advance(w.manager, { rupees: 24999, givenOn: '2026-12-21' })).why).toBeNull();
+    expect((await advance(w.manager, { rupees: 100, givenOn: '2026-12-21' })).why).toBe('Nothing is left of the salary for December 2026, so this is paid out of a later one.');
+    // A new month starts again, also while the salaries of December are not sent
+    w.clock('2027-01-02', '10:00');
+    expect((await advanceRooms(ctx(), JAN))[0]).toMatchObject({ taken: 0, salaryLeft: 45000, alone: 20000 });
+    expect((await advance(w.owner, { rupees: 30000, givenOn: '2027-01-02' })).why).toBeNull();
+  });
+
+  it('can be taken out when they were entered wrong', async () => {
+    await advance();
     const [a] = await waitingAdvances(ctx());
     expect(await advanceLeft(w.db, kamal, D1)).toBe(0);
     await refused(w.as(w.manager, (c) => decideAdvance(c, a.id, true)));
     await w.as(w.owner, (c) => decideAdvance(c, a.id, true));
     expect(await advanceLeft(w.db, kamal, D1)).toBe(5000);
-    expect((await refused(w.as(w.manager, (c) => cancelAdvance(c, a.id, 'x')))).message).toContain('Only the owner');
+    expect((await refused(w.as(w.manager, (c) => cancelAdvance(c, a.id, 'x')))).message).toContain('The owner has approved');
     await w.as(w.owner, (c) => cancelAdvance(c, a.id, 'Never given'));
-    expect(await advanceLeft(w.db, kamal, D1)).toBe(0);
+    await setsPay(kamal);
+    await advance(); await advance(w.manager, { rupees: 700 });
+    const [last, before] = await advancesOf(ctx(), kamal);
+    await w.as(w.manager, (c) => cancelAdvance(c, last.id, 'Typed twice'));
+    w.clock(D2, '09:00');
+    expect((await refused(w.as(w.manager, (c) => cancelAdvance(c, before.id, 'x')))).message).toContain('on an earlier day');
+    expect(await advanceLeft(w.db, kamal, D2)).toBe(5000);
   });
 
   it('are taken off the next salary, and what does not fit off the one after it', async () => {
@@ -320,6 +402,56 @@ describe('the salaries of a month (W10 to W12)', () => {
     await december();
     await w.as(w.manager, (c) => addExtra(c, { month: DEC, staffId: nimal, direction: 'minus', rupees: 1000, reason: 'Uniform' }));
     expect((await refused(send())).message).toBe('More is taken off than Nimal earned.');
+  });
+});
+
+describe('money short at the pumps (W15)', () => {
+  // 31 December is the first stock day, so it is the only one of its month
+  const DAY = '2026-12-31';
+  const lastDay = async (cash: number) => {
+    w = await newStation(DAY);
+    await w.as(w.manager, (c) => startStation(c, { asOf: '2026-12-30', values: { 'tank-1': '5000', 'tank-2': '5000', ...START } }));
+    for (const [fuelId, rupees] of Object.entries(PRICES)) await w.as(w.manager, (c) => setPrice(c, { fuelId, rupees, from: DAY }));
+    await withoutShifts(w);
+    kamal = await person({ name: 'Kamal', userId: w.operator.id });
+    await setsPay(kamal, { epf: 'no' });
+    w.clock(DAY, '21:50');
+    await readAll(w, 1100, 2000, 3000, 4000);
+    const { id } = (await openDay(w.db))!;
+    await w.as(w.manager, (c) => enterMoney(c, { dayId: id, operatorId: w.operator.id, cash, card: 0, note: 'Test', 'shift-1-0': 'on' }));
+    return id;
+  };
+
+  it('counts whole rupees short for the one who handed over the money', () => {
+    const check = (difference: number | null, ...ids: number[]) => ({ difference, handovers: ids.map((operatorId) => ({ operatorId })) }) as never;
+    expect([...shortOf([{ checks: [check(-120.5, 1), check(80, 1), check(-0.5, 1), check(null, 1), check(-30, 2, 2)] }, { checks: [check(-10, 1), check(-500, 1, 2)] }])]).toEqual([[1, 130.5], [2, 30]]);
+  });
+
+  it('comes off the salary once every day of the month is closed, and is given back when it was wrong', async () => {
+    await lastDay(39800);
+    w.clock(JAN, '08:00');
+    expect((await salaryMonth(ctx(), DEC)).blockers).toEqual(['No day is closed yet. Close the days of December 2026 first, because money short comes off the salary.']);
+    await w.as(w.manager, async (c) => closeDay(c, (await openDay(c.sql))!.id));
+    expect((await salaryMonth(ctx(), DEC))).toMatchObject({ blockers: [], lines: [{ name: 'Kamal', base: 45000, short: 200, net: 44800 }] });
+    await w.as(w.owner, (c) => sendSalaries(c, DEC));
+    expect((await ownSalaries(ctx(w.operator)))[0]).toMatchObject({ short: 200, net: 44800 });
+    expect((await salaryMonth(ctx(), JAN)).lines[0].short).toBe(0);
+    // The count was wrong: Rs 150 of it was there after all
+    const [{ id }] = await w.db.query<{ id: number }>('select id from handover');
+    await w.as(w.owner, (c) => askCorrection(c, { kind: 'handover_cash', subjectId: id, value: 39950, reason: 'Found in the safe' }));
+    expect((await salaryMonth(ctx(), JAN)).lines[0]).toMatchObject({ short: -150, net: 45150 });
+    expect((await salaryMonth(ctx(), DEC)).lines[0].short).toBe(200);
+  });
+
+  it('stays out of the salaries when the owner switches it off, also later', async () => {
+    await lastDay(39800);
+    await withoutShort();
+    w.clock(JAN, '08:00');
+    expect((await salaryMonth(ctx(), DEC))).toMatchObject({ blockers: [], lines: [{ short: 0, net: 45000 }] });
+    await w.as(w.owner, (c) => sendSalaries(c, DEC));
+    await w.as(w.manager, async (c) => closeDay(c, (await openDay(c.sql))!.id));
+    await w.as(w.owner, (c) => changeSetting(c, 'short_from_salary', null, 'on'));
+    expect((await salaryMonth(ctx(), JAN)).lines[0].short).toBe(0);
   });
 });
 

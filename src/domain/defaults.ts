@@ -22,7 +22,11 @@ export type SettingName =
   | 'epf_staff_pct'
   | 'epf_station_pct'
   | 'etf_pct'
-  | 'unpaid_day_divisor';
+  | 'unpaid_day_divisor'
+  | 'day_allowance_in_salary'
+  | 'short_from_salary'
+  | 'advance_limit_rupees'
+  | 'advance_limit_days';
 
 export type SettingSpec = {
   label: string;
@@ -89,7 +93,7 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   },
   // EPF and ETF as the EPF Department and the ETF Board gave them on 30 December 2026: epf.lk and etfb.lk
   epf_staff_pct: {
-    label: 'EPF from the salary', help: 'Taken off each salary. It is worked out from the pay and the allowance, not from overtime or a bonus. A change counts for every month whose salaries are not sent yet.',
+    label: 'EPF from the salary', help: 'Taken off each salary. It is worked out from the pay and the allowances, not from overtime or a bonus. A change counts for every month whose salaries are not sent yet.',
     rule: 'W7', status: 'Law', kind: 'number', unit: 'percent', min: 0, max: 100, value: '8',
   },
   epf_station_pct: {
@@ -101,8 +105,24 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
     rule: 'W7', status: 'Law', kind: 'number', unit: 'percent', min: 0, max: 100, value: '3',
   },
   unpaid_day_divisor: {
-    label: 'Days in a month’s pay', help: 'For people who are paid by the month. With 30, a day without pay takes off one thirtieth of the month’s pay. A change counts for every month whose salaries are not sent yet.',
-    rule: 'W6', status: 'Open', kind: 'whole', unit: 'days', min: 20, max: 31, value: '30',
+    label: 'Days in a month’s pay', help: 'For people who are paid by the month. With 30, a day without pay takes off one thirtieth of the month’s pay, and covering for someone adds as much. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W6', status: 'Confirmed', kind: 'whole', unit: 'days', min: 20, max: 31, value: '30',
+  },
+  day_allowance_in_salary: {
+    label: 'Daily refreshment money with the salary', help: 'On: it is added to the salary. Off: it is given in cash on the day, and the salary only shows it. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W6', status: 'Open', kind: 'switch', value: 'off',
+  },
+  short_from_salary: {
+    label: 'Take money short off the salary', help: 'On: what an operator was short in the month is taken off their salary. Off: the salaries leave it out. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W15', status: 'Open', kind: 'switch', value: 'on',
+  },
+  advance_limit_rupees: {
+    label: 'Advance the manager can give alone', help: 'What one person can take in the first days of a month. The owner approves anything above this.',
+    rule: 'W9', status: 'Confirmed', kind: 'number', unit: 'rupees', min: 0, max: 1_000_000, value: '20000',
+  },
+  advance_limit_days: {
+    label: 'Days this limit counts', help: 'With 20, it counts from the 1st to the 20th of each month. After that, a person can take up to the salary of the month.',
+    rule: 'W9', status: 'Confirmed', kind: 'whole', unit: 'days', min: 0, max: 31, value: '20',
   },
 };
 

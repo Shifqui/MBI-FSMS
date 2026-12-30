@@ -15,7 +15,7 @@ import { checkStart, saveStart, saveWater, settleDifference } from '@/server/che
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
 import { cancelMoney, correctMoney, countMoney, enterMoney, shiftsToHandOver } from '@/server/handovers';
 import { cancelPrice, setPrice } from '@/server/money';
-import { addAttendance, copyWeek, saveAttendance, savePlan } from '@/server/roster';
+import { addAttendance, copyWeek, repeatWeek, saveAttendance, savePlan } from '@/server/roster';
 import { addExtra, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, enterAdvance, paySalaries, sendSalaries, takeBackSalaries } from '@/server/salaries';
 import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
 import { addSlip, correctSlip, removeSlip } from '@/server/slips';
@@ -198,9 +198,10 @@ export const lastDayAction = async (_: FormState, data: FormData) => act(data, a
 export const setPayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await setPay(c, Number(f.id), f); return `The pay of ${p.name} counts from ${monthName(p.from)}.`; });
 export const savePlanAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { changed } = await savePlan(c, f); return changed ? 'Plan saved.' : 'Nothing was changed.'; });
 export const copyWeekAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { filled } = await copyWeek(c, f.monday); return `${filled === 1 ? 'One shift is' : `${filled} shifts are`} filled in from the week before.`; });
+export const repeatWeekAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { filled, upTo } = await repeatWeek(c, f); return `${filled === 1 ? 'One shift is' : `${filled} shifts are`} filled in, up to ${plainDay(upTo)}.`; });
 export const saveAttendanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { day, saved } = await saveAttendance(c, f); return saved ? `Attendance of ${shortDay(day)} saved.` : 'Nothing was changed.'; });
 export const addAttendanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { name, day } = await addAttendance(c, f); return `${name} is added to ${shortDay(day)}.`; });
-export const enterAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const a = await enterAdvance(c, f); return a.waiting ? `Sent to the owner. The ${money(a.rupees)} for ${a.name} counts when the owner approves it.` : `Saved. ${money(a.rupees)} is taken off the next salary of ${a.name}.`; });
+export const enterAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const a = await enterAdvance(c, f); return a.why ? `Sent to the owner. ${a.why} The ${money(a.rupees)} for ${a.name} counts when the owner approves it.` : `Saved. ${money(a.rupees)} is taken off the next salary of ${a.name}.`; });
 export const decideAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await decideAdvance(c, Number(f.id), f.decision === 'approve'); return f.decision === 'approve' ? 'Advance approved. It is taken off the next salary.' : 'Advance refused.'; });
 export const cancelAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelAdvance(c, Number(f.id), f.reason); return 'Advance taken out. It stays on record.'; });
 export const addExtraAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { name } = await addExtra(c, f); return `Saved. The salary of ${name} is worked out again.`; });

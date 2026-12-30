@@ -72,3 +72,5 @@ export function clock(time: string): string {
 }
 /** 29 Dec, 10:05 PM */
 export const moment = (when: Date) => `${plainDay(dayOf(when))}, ${clock(timeOf(when))}`;
+/** 1st, 2nd, 20th */
+export const ordinal = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;

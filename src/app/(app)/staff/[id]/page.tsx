@@ -4,7 +4,7 @@ import { STATUS_NAMES } from '@/domain/pay';
 import { can } from '@/domain/roles';
 import { dayOf, longDay, monthName, monthOf, shortDay } from '@/domain/time';
 import { markText, workOf } from '@/server/roster';
-import { advanceLeft, advancesOf, salariesOf } from '@/server/salaries';
+import { advanceLeft, advancesOf, managerCanUndo, salariesOf } from '@/server/salaries';
 import { findPerson, freeAccounts, payMonths, payText, termsOf } from '@/server/staff';
 import { Field, Form } from '@/ui/form';
 import { Facts, Fold, Table } from '@/ui/parts';
@@ -29,7 +29,7 @@ export default async function PersonPage({ params }: PageProps<'/staff/[id]'>) {
         <section className="card">
           <h2>Pay</h2>
           {now ? <Facts wide items={[
-            ['Pay', `${payText({ ...now, allowance: 0 })}`], ...(now.allowance ? [['Allowance', `${money(now.allowance)} a month`] as [string, string]] : []), ['Overtime', now.overtimeRate ? `${money(now.overtimeRate)} an hour` : 'None'],
+            ['Pay', `${payText({ ...now, allowance: 0, dayAllowance: 0 })}`], ...(now.allowance ? [['Allowance', `${money(now.allowance)} a month`] as [string, string]] : []), ...(now.dayAllowance ? [['Refreshments', `${money(now.dayAllowance)} for each day at work`] as [string, string]] : []), ...(now.overtimeRate ? [['Overtime', `${money(now.overtimeRate)} an hour`] as [string, string]] : []),
             ['EPF and ETF', now.epf ? 'Yes' : 'No'], ['Since', monthName(now.from)],
           ]} /> : <p>{setsPay ? 'Set the pay, so that the salary can be worked out.' : 'The owner sets the pay. The salary can’t be worked out until then.'}</p>}
           {next.map((t) => <p key={t.id}>From {monthName(t.from)}: <b>{payText(t)}</b></p>)}
@@ -39,7 +39,7 @@ export default async function PersonPage({ params }: PageProps<'/staff/[id]'>) {
         <section className="card">
           <h2>{monthName(month)}</h2>
           <p>{workText(work.work, p.atPumps)}</p>
-          <Facts wide items={[['Paid leave used this year', `${work.leave.used}`], ['Paid leave left', work.leave.left == null ? 'Not set yet' : `${work.leave.left}`]]} />
+          {(work.leave.used > 0 || !!work.leave.left) && <Facts wide items={[['Paid leave used this year', `${work.leave.used}`], ['Paid leave left', `${work.leave.left ?? 'Not set yet'}`]]} />}
           {work.marks.length > 0 && <Fold title="Show each day" look="link"><Table head={['Day', 'Shift', 'Attendance', 'Overtime']} numeric={[3]} rows={work.marks.map((m) => ({ key: m.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{shortDay(m.day)}</span>, markText(m), STATUS_NAMES[m.status], m.overtime || ''] }))} /></Fold>}
         </section>
       </div>
@@ -50,11 +50,11 @@ export default async function PersonPage({ params }: PageProps<'/staff/[id]'>) {
         {advances.length > 0 && <ul className="list">{advances.map((a) => (
           <li key={a.id}>
             <div className="line"><span><b>{longDay(a.givenOn)}</b>{a.note && `, ${a.note}`}<br /><span className="quiet">Entered by {a.enteredBy}</span></span><span>{STATES[a.status]}</span><b>{money(a.rupees)}</b></div>
-            {(a.status === 'waiting' || (a.status === 'approved' && isOwner && left >= a.rupees)) && <Fold title="Take it out" look="link"><Form action={cancelAdvanceAction} hidden={{ id: a.id }} submit="Take it out" look="danger"><p>For an advance that was entered wrong, or was never given. It stays on record.</p><Field label="What went wrong" name="reason" /></Form></Fold>}
+            {(managerCanUndo(a, ctx.now) || (a.status === 'approved' && isOwner)) && (a.status === 'waiting' || left >= a.rupees) && <Fold title="Take it out" look="link"><Form action={cancelAdvanceAction} hidden={{ id: a.id }} submit="Take it out" look="danger"><p>For an advance that was entered wrong, or was never given. It stays on record.</p><Field label="What went wrong" name="reason" /></Form></Fold>}
           </li>
         ))}</ul>}
-        <Fold title="Enter an advance"><Form action={enterAdvanceAction} hidden={{ staffId: p.id }} submit={isOwner ? 'Save advance' : 'Send to the owner'}>
-          <p>{isOwner ? 'It is taken off the next salary.' : 'The owner approves it first. Then it is taken off the next salary.'}</p>
+        <Fold title="Enter an advance"><Form action={enterAdvanceAction} hidden={{ staffId: p.id }} submit="Save advance">
+          <p>It is taken off the next salary.{!isOwner && ' If it is more than you can give alone, it goes to the owner first.'}</p>
           <div className="fields"><Field label="Amount, Rs" name="rupees" numeric /><Field label="Given on" name="givenOn" type="date" value={today} max={today} /><Field label="Note" name="note" /></div>
         </Form></Fold>
       </section>

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { PAY_METHODS } from '@/domain/credit';
-import { count, money } from '@/domain/numbers';
+import { count, money, round2 } from '@/domain/numbers';
 import { can } from '@/domain/roles';
 import { longDay, monthName } from '@/domain/time';
 import { letterhead } from '@/server/accounts';
@@ -27,11 +27,12 @@ export default async function SlipPage({ params }: PageProps<'/staff/salaries/sl
         <div className="line"><div><h1>{top.name}</h1>{top.address && <p>{top.address}</p>}{top.phone && <p>{top.phone}</p>}</div><div><h2>Salary slip</h2><p>{monthName(l.month)}</p></div></div>
         <div className="rule"><p><b>{l.name}</b></p><p>{l.job}</p>{l.epfNo && <p>EPF number {l.epfNo}</p>}<p>{workText(l, l.kind === 'shift')}</p></div>
         <Facts wide items={[
-          line(baseText(l), l.base), ...(l.allowance ? [line('Allowance', l.allowance)] : []), ...(l.overtime ? [line(`Overtime, ${count(l.overtimeHours, 'hours')} at ${money(l.overtimeRate)}`, l.overtime)] : []),
-          ...l.extras.map((x) => line(x.reason, x.rupees)), ...(l.epfStaff ? [line('EPF, taken off', -l.epfStaff)] : []), ...(l.advance ? [line('Salary advance, taken off', -l.advance)] : []),
+          line(baseText(l), l.base), ...(l.allowance ? [line('Allowance', l.allowance)] : []), ...(l.cover ? [line(`Covered ${count(l.coverDays, 'days')} for someone`, l.cover)] : []), ...(l.dayAllowance ? [line(`Refreshments, ${count(l.presentDays, 'days')} at ${money(l.dayRate)}`, l.dayAllowance)] : []), ...(l.overtime ? [line(`Overtime, ${count(l.overtimeHours, 'hours')} at ${money(l.overtimeRate)}`, l.overtime)] : []),
+          ...l.extras.map((x) => line(x.reason, x.rupees)), ...(l.epfStaff ? [line('EPF, taken off', -l.epfStaff)] : []), ...(l.short ? [line(l.short > 0 ? 'Money short at the pumps, taken off' : 'Money short at the pumps, given back', -l.short)] : []), ...(l.advance ? [line('Salary advance, taken off', -l.advance)] : []),
           [<b key="p">{l.payment ? 'Paid' : 'To pay'}</b>, <b key="v">{money(l.net)}</b>],
         ]} />
         {l.payment && <p>{PAY_METHODS[l.payment.method]}{l.payment.reference && ` ${l.payment.reference}`}, {longDay(l.payment.paidOn)}</p>}
+        {l.dayRate > 0 && !l.dayAllowance && l.presentDays > 0 && <p className="quiet">Refreshments for {count(l.presentDays, 'days')}, {money(round2(l.dayRate * l.presentDays))}, were given in cash on the day.</p>}
         {l.epfBase > 0 && <p className="quiet">On top of this, the station pays {money(l.epfStation)} to EPF and {money(l.etf)} to ETF for {l.name}.</p>}
       </article>
     </>

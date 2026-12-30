@@ -43,7 +43,7 @@ async function details(ctx: Ctx, input: Record<string, unknown>, old: Person | n
     if (!v && message) errors[key] = message; else if (v.length > max) errors[key] = `Use ${max} characters or fewer.`;
     return v || null;
   };
-  const name = get('name', 80, 'Enter the name.'), job = get('job', 60, 'Enter the job, such as pump operator or cleaner.'), phone = get('phone', 40), epfNo = get('epfNo', 30), startedOn = String(input.startedOn ?? ''), userId = Number(input.userId) || null;
+  const name = get('name', 80, 'Enter the name.'), job = get('job', 60, 'Enter the job, such as pumper or accountant.'), phone = get('phone', 40), epfNo = get('epfNo', 30), startedOn = String(input.startedOn ?? ''), userId = Number(input.userId) || null;
   if (input.works !== 'pumps' && input.works !== 'day') errors.works = 'Choose how this person works.';
   if (!isDay(startedOn)) errors.startedOn = 'Choose a date.';
   else if (old?.leftOn && startedOn > old.leftOn) errors.startedOn = `This is after the last working day, ${longDay(old.leftOn)}.`;
@@ -92,8 +92,8 @@ export async function setLastDay(ctx: Ctx, id: number, value: unknown): Promise<
 
 // Pay
 
-export type Terms = { id: number; staffId: number; from: string; kind: PayKind; rupees: number; allowance: number; overtimeRate: number; epf: boolean; leaveDays: number; setBy: string };
-const TERMS = `select p.id, p.staff_id as "staffId", p.from_month::text as "from", p.kind, p.rupees::float8 as rupees, p.allowance::float8 as allowance, p.overtime_rate::float8 as "overtimeRate", p.epf, p.leave_days::float8 as "leaveDays", u.name as "setBy"
+export type Terms = { id: number; staffId: number; from: string; kind: PayKind; rupees: number; allowance: number; dayAllowance: number; overtimeRate: number; epf: boolean; leaveDays: number; setBy: string };
+const TERMS = `select p.id, p.staff_id as "staffId", p.from_month::text as "from", p.kind, p.rupees::float8 as rupees, p.allowance::float8 as allowance, p.day_allowance::float8 as "dayAllowance", p.overtime_rate::float8 as "overtimeRate", p.epf, p.leave_days::float8 as "leaveDays", u.name as "setBy"
   from staff_pay p join app_user u on u.id = p.set_by where p.replaced_by_id is null`;
 
 /** W2: what everyone earns in a month. It must not reach the screen of anyone else than the manager, the owner and the person (W13). */
@@ -105,15 +105,18 @@ export async function termsOf(ctx: Ctx, staffId: number): Promise<Terms[]> {
   need(ctx, 'manageStaff');
   return ctx.sql.query<Terms>(`${TERMS} and p.staff_id = $1 order by p.from_month desc`, [staffId]);
 }
-/** Rs 45,000 a month, plus Rs 5,000 allowance */
-export const payText = (t: Pick<Terms, 'kind' | 'rupees' | 'allowance'>) => `${money(t.rupees)} ${PAY_UNITS[t.kind]}${t.allowance ? `, plus ${money(t.allowance)} allowance a month` : ''}`;
+/** Rs 45,000 a month, plus Rs 5,000 allowance a month and Rs 300 a day for refreshments */
+export const payText = (t: Pick<Terms, 'kind' | 'rupees' | 'allowance' | 'dayAllowance'>) => {
+  const more = [...(t.allowance ? [`${money(t.allowance)} allowance a month`] : []), ...(t.dayAllowance ? [`${money(t.dayAllowance)} a day for refreshments`] : [])];
+  return `${money(t.rupees)} ${PAY_UNITS[t.kind]}${more.length ? `, plus ${more.join(' and ')}` : ''}`;
+};
 
 /** W2: only the owner sets what a person earns, from the start of a month whose salaries are not sent yet */
 export async function setPay(ctx: Ctx, staffId: number, input: Record<string, unknown>): Promise<{ name: string; from: string }> {
   need(ctx, 'setPay');
   const p = await needPerson(ctx.sql, staffId), errors: Record<string, string> = {}, kind = String(input.kind ?? '') as PayKind, from = String(input.from ?? '');
   const read = (key: string, message: string) => { const raw = String(input[key] ?? '').trim(), v = raw ? parseNumber(raw) : 0; if (v == null) errors[key] = message; return v ?? 0; };
-  const rupees = read('rupees', 'Enter the pay in rupees.'), allowance = read('allowance', 'Enter the allowance in rupees.'), overtimeRate = read('overtimeRate', 'Enter the rupees for one hour.'), leaveDays = read('leaveDays', 'Enter a number of days.'), epf = input.epf === 'yes';
+  const rupees = read('rupees', 'Enter the pay in rupees.'), allowance = read('allowance', 'Enter the allowance in rupees.'), dayAllowance = read('dayAllowance', 'Enter the rupees for one day.'), overtimeRate = read('overtimeRate', 'Enter the rupees for one hour.'), leaveDays = read('leaveDays', 'Enter a number of days.'), epf = input.epf === 'yes';
   if (!Object.hasOwn(PAY_KINDS, kind)) errors.kind = 'Choose how this person is paid.';
   if (!rupees) errors.rupees ??= 'Enter the pay in rupees.';
   if (input.epf !== 'yes' && input.epf !== 'no') errors.epf = 'Choose yes or no.';
@@ -122,13 +125,13 @@ export async function setPay(ctx: Ctx, staffId: number, input: Record<string, un
   if (!isMonth(from)) errors.from = 'Choose a month.';
   if (Object.keys(errors).length) throw new RuleError('Check the pay.', errors);
   await needOpenMonth(ctx.sql, from, 'from');
-  const before = (await termsIn(ctx.sql, from)).get(staffId), next = { kind, rupees, allowance, overtimeRate, epf, leaveDays };
-  const facts = (t: typeof next) => ({ pay: `${money(t.rupees)} ${PAY_UNITS[t.kind]}`, allowance: t.allowance, 'overtime for one hour': t.overtimeRate, 'EPF and ETF': t.epf ? 'yes' : 'no', 'paid leave, days a year': t.leaveDays });
+  const before = (await termsIn(ctx.sql, from)).get(staffId), next = { kind, rupees, allowance, dayAllowance, overtimeRate, epf, leaveDays };
+  const facts = (t: typeof next) => ({ pay: `${money(t.rupees)} ${PAY_UNITS[t.kind]}`, allowance: t.allowance, 'refreshments for one day': t.dayAllowance, 'overtime for one hour': t.overtimeRate, 'EPF and ETF': t.epf ? 'yes' : 'no', 'paid leave, days a year': t.leaveDays });
   if (before && (Object.keys(next) as (keyof typeof next)[]).every((k) => before[k] === next[k])) throw new RuleError('This is already the pay on record.');
   const same = before?.from === from ? before.id : null;
   if (same) await ctx.sql.query('update staff_pay set replaced_by_id = id where id = $1', [same]);
-  const [{ id }] = await ctx.sql.query<{ id: number }>('insert into staff_pay (staff_id, from_month, kind, rupees, allowance, overtime_rate, epf, leave_days, set_by, set_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id',
-    [staffId, from, kind, rupees, allowance, overtimeRate, epf, leaveDays, ctx.user.id, ctx.now]);
+  const [{ id }] = await ctx.sql.query<{ id: number }>('insert into staff_pay (staff_id, from_month, kind, rupees, allowance, day_allowance, overtime_rate, epf, leave_days, set_by, set_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id',
+    [staffId, from, kind, rupees, allowance, dayAllowance, overtimeRate, epf, leaveDays, ctx.user.id, ctx.now]);
   if (same) await ctx.sql.query('update staff_pay set replaced_by_id = $2 where id = $1', [same, id]);
   await audit(ctx, { action: 'pay set', subject: 'staff_pay', id, old: before && facts(before), new: facts(next), summary: `${p.name}, from ${monthName(from)}: ${payText(next)}` });
   return { name: p.name, from };

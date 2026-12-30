@@ -1,5 +1,5 @@
 import { count, parseNumber } from '@/domain/numbers';
-import { STATUS_NAMES, tally, type Mark, type Status, type Work } from '@/domain/pay';
+import { STATUS_NAMES, tally, wasHere, type Mark, type Status, type Work } from '@/domain/pay';
 import { keyOf } from '@/domain/money';
 import { addDays, addMonths, at, clock, dayOf, isDay, mondayOf, monthOf, plainDay, shortDay } from '@/domain/time';
 import type { Sql } from './db';
@@ -50,7 +50,9 @@ export async function weekPlan(ctx: Ctx, day: string): Promise<WeekPlan> {
   };
 }
 
-const insertPlan = (ctx: Ctx, day: string, staffId: number, shiftId: number | null) => ctx.sql.query('insert into roster (day, staff_id, pump_shift_id, set_by, set_at) values ($1, $2, $3, $4, $5)', [day, staffId, shiftId, ctx.user.id, ctx.now]);
+type NewPlan = { day: string; staffId: number; shiftId: number | null };
+const insertPlans = (ctx: Ctx, rows: NewPlan[]) => ctx.sql.query('insert into roster (day, staff_id, pump_shift_id, set_by, set_at) select d, s, p, $4, $5 from unnest($1::date[], $2::int[], $3::int[]) as x(d, s, p)', [rows.map((r) => r.day), rows.map((r) => r.staffId), rows.map((r) => r.shiftId), ctx.user.id, ctx.now]);
+const insertPlan = (ctx: Ctx, day: string, staffId: number, shiftId: number | null) => insertPlans(ctx, [{ day, staffId, shiftId }]);
 const weekName = (monday: string) => `Week of ${plainDay(monday)}`;
 
 /** W3: takes over a whole week as it stands on the screen. Only what changed is written. */
@@ -80,24 +82,43 @@ export async function savePlan(ctx: Ctx, input: Record<string, unknown>): Promis
   return { changed: changes.length };
 }
 
+/** What is still empty in a week and has someone in the other one */
+function emptyIn(plan: WeekPlan, like: WeekPlan): NewPlan[] {
+  const rows: NewPlan[] = [];
+  for (const row of plan.shifts) for (const [i, c] of row.cells.entries()) {
+    const staffId = like.shifts.find((r) => r.key === row.key)?.cells[i]?.staffId, person = plan.people.find((p) => p.id === staffId);
+    if (c && !c.staffId && plan.open[i] && person && worksOn(person, c.day)) rows.push({ day: c.day, staffId: person.id, shiftId: Number(c.field.split('_')[2]) });
+  }
+  for (const row of plan.others) for (const [i, c] of row.cells.entries()) {
+    if (c && !c.on && plan.open[i] && like.others.find((o) => o.person.id === row.person.id)?.cells[i]?.on) rows.push({ day: c.day, staffId: row.person.id, shiftId: null });
+  }
+  return rows;
+}
+
 /** W3: fills what is still empty in a week from the week before it */
 export async function copyWeek(ctx: Ctx, value: unknown): Promise<{ filled: number }> {
   need(ctx, 'manageStaff');
   if (!isDay(value)) throw new RuleError('Choose a week.');
-  const plan = await weekPlan(ctx, value), last = await weekPlan(ctx, addDays(plan.monday, -7));
-  let filled = 0;
-  for (const row of plan.shifts) for (const [i, c] of row.cells.entries()) {
-    const staffId = last.shifts.find((r) => r.key === row.key)?.cells[i]?.staffId, person = plan.people.find((p) => p.id === staffId);
-    if (!c || c.staffId || !plan.open[i] || !person || !worksOn(person, c.day)) continue;
-    await insertPlan(ctx, c.day, person.id, Number(c.field.split('_')[2])); filled++;
-  }
-  for (const row of plan.others) for (const [i, c] of row.cells.entries()) {
-    if (!c || c.on || !plan.open[i] || !last.others.find((o) => o.person.id === row.person.id)?.cells[i]?.on) continue;
-    await insertPlan(ctx, c.day, row.person.id, null); filled++;
-  }
-  if (!filled) throw new RuleError('There is nothing to copy from the week before.');
-  await audit(ctx, { action: 'shifts copied from the week before', subject: 'roster', new: filled, summary: `${weekName(plan.monday)}: ${count(filled, 'shifts')}` });
-  return { filled };
+  const plan = await weekPlan(ctx, value), rows = emptyIn(plan, await weekPlan(ctx, addDays(plan.monday, -7)));
+  if (!rows.length) throw new RuleError('There is nothing to copy from the week before.');
+  await insertPlans(ctx, rows);
+  await audit(ctx, { action: 'shifts copied from the week before', subject: 'roster', new: rows.length, summary: `${weekName(plan.monday)}: ${count(rows.length, 'shifts')}` });
+  return { filled: rows.length };
+}
+
+export const REPEAT_WEEKS = [1, 4, 8, 12];
+/** W3: the same plan for the weeks after this one, for a plan that stays as it is for a long time. Shifts that already have someone are left alone. */
+export async function repeatWeek(ctx: Ctx, input: Record<string, unknown>): Promise<{ filled: number; upTo: string }> {
+  need(ctx, 'manageStaff');
+  const weeks = Number(input.weeks);
+  if (!isDay(input.monday)) throw new RuleError('Choose a week.');
+  if (!REPEAT_WEEKS.includes(weeks)) throw new RuleError('Choose for how long.', { weeks: 'Choose for how long.' });
+  const like = await weekPlan(ctx, input.monday), rows: NewPlan[] = [], upTo = addDays(like.monday, weeks * 7 + 6);
+  for (let n = 1; n <= weeks; n++) rows.push(...emptyIn(await weekPlan(ctx, addDays(like.monday, n * 7)), like));
+  if (!rows.length) throw new RuleError('There is nothing to fill in. This week has no plan yet, or the weeks after it are already planned.');
+  await insertPlans(ctx, rows);
+  await audit(ctx, { action: 'shifts repeated', subject: 'roster', new: rows.length, summary: `${weekName(like.monday)}, up to ${plainDay(upTo)}: ${count(rows.length, 'shifts')}` });
+  return { filled: rows.length, upTo };
 }
 
 /** The account of the person who is planned for each shift of a day, by keyOf(). For the money of a shift that nobody has read as an operator. */
@@ -126,6 +147,8 @@ export type Turn = {
   suggest: Status | null; hint: string | null;
   /** Its time has come */
   begun: boolean;
+  /** Whether the owner has set paid leave, and pay for overtime, for this person */
+  leave: boolean; overtimePaid: boolean;
 };
 const whatOf = (place: string | null, starts: string | null, ends: string | null) => (starts ? `${place ? `${place}, ` : ''}${hours({ starts, ends: ends! })}` : 'Whole day');
 const turnKey = (staffId: number, starts: string | null) => `${staffId}_${starts?.replace(':', '') ?? 'day'}`;
@@ -140,10 +163,10 @@ export async function timesOn(sql: Sql, day: string): Promise<{ value: string; t
 /** W4: who was planned, who is marked, and who handed over the money of a shift without being planned for it */
 export async function attendanceOn(ctx: Ctx, day: string): Promise<Turn[]> {
   need(ctx, 'manageStaff');
-  const { sql, now } = ctx, people = new Map((await listStaff(sql)).map((p) => [p.id, p])), shifts = new Map((await shiftsFrom(sql, day)).filter((s) => runsOn(s, day)).map((s) => [s.id, s])), marks = await marksBetween(sql, day, day), turns = new Map<string, Turn>();
+  const { sql, now } = ctx, people = new Map((await listStaff(sql)).map((p) => [p.id, p])), shifts = new Map((await shiftsFrom(sql, day)).filter((s) => runsOn(s, day)).map((s) => [s.id, s])), marks = await marksBetween(sql, day, day), terms = await termsIn(sql, monthOf(day)), turns = new Map<string, Turn>();
   const put = (staffId: number, starts: string | null, ends: string | null, pumps: string[], more: Partial<Turn>) => {
     const p = people.get(staffId)!, key = turnKey(staffId, starts), place = pumps.length ? together(pumps) : null, mark = marks.find((m) => m.staffId === staffId && m.starts === starts);
-    if (!turns.has(key)) turns.set(key, { key, staffId, name: p.name, job: p.job, starts, ends, place, what: whatOf(place, starts, ends), planned: false, status: mark?.status ?? null, overtime: mark?.overtime ?? 0, suggest: 'present', hint: null, begun: now >= at(day, starts ?? '00:00'), ...more });
+    if (!turns.has(key)) turns.set(key, { key, staffId, name: p.name, job: p.job, starts, ends, place, what: whatOf(place, starts, ends), planned: false, status: mark?.status ?? null, overtime: mark?.overtime ?? 0, suggest: 'present', hint: null, begun: now >= at(day, starts ?? '00:00'), leave: !!terms.get(staffId)?.leaveDays || mark?.status === 'leave', overtimePaid: !!terms.get(staffId)?.overtimeRate || !!mark?.overtime, ...more });
   };
   const rows = (await planned(sql, day, day)).filter((r) => !r.shiftId || shifts.has(r.shiftId));
   const handed = await sql.query<{ staffId: number; shiftId: number }>(
@@ -155,7 +178,7 @@ export async function attendanceOn(ctx: Ctx, day: string): Promise<Turn[]> {
   }
   for (const r of rows) if (!r.shiftId) put(r.staffId, null, null, [], { planned: true });
   for (const m of marks) put(m.staffId, m.starts, m.ends, m.place ? [m.place] : [], {});
-  for (const list of byTime(handed).values()) { const mine = list.map((r) => shifts.get(r.shiftId!)!); put(list[0].staffId, mine[0].starts, mine[0].ends, mine.map((s) => s.pump), { hint: 'Not in the plan, but handed over the money of this shift.' }); }
+  for (const list of byTime(handed).values()) { const mine = list.map((r) => shifts.get(r.shiftId!)!); put(list[0].staffId, mine[0].starts, mine[0].ends, mine.map((s) => s.pump), { suggest: null, hint: 'Not in the plan, but handed over the money of this shift.' }); }
   return [...turns.values()].sort((a, b) => (a.starts ?? '').localeCompare(b.starts ?? '') || a.name.localeCompare(b.name));
 }
 
@@ -163,7 +186,7 @@ const MOST_OVERTIME = 16;
 function overtimeOf(raw: unknown, status: Status, field: string, errors: Record<string, string>): number {
   const v = String(raw ?? '').trim() ? parseNumber(raw) : 0;
   if (v == null || v > MOST_OVERTIME) errors[field] = `Enter the hours, up to ${MOST_OVERTIME}.`;
-  else if (v && status !== 'present') errors[field] = 'Only for someone who was at work.';
+  else if (v && !wasHere(status)) errors[field] = 'Only for someone who was at work.';
   return v ?? 0;
 }
 
@@ -181,7 +204,7 @@ export async function leaveOf(sql: Sql, staffId: number, day: string): Promise<{
 async function checkLeave(ctx: Ctx, day: string, list: { staffId: number; name: string; field: string }[]) {
   const errors: Record<string, string> = {};
   for (const p of list) { const { left } = await leaveOf(ctx.sql, p.staffId, day); if (left != null && left < 0) errors[p.field] = `${p.name} has no paid leave left this year.`; }
-  if (Object.keys(errors).length) throw new RuleError(`${Object.values(errors).join(' ')} Mark it as absent without pay, or ask the owner to give more days.`, errors);
+  if (Object.keys(errors).length) throw new RuleError(`${Object.values(errors).join(' ')} Choose something else, or ask the owner to give more days.`, errors);
 }
 
 const words = (name: string, what: string, status: Status, overtime: number) => `${name}, ${what}: ${STATUS_NAMES[status].toLowerCase()}${overtime ? `, ${count(overtime, 'hours')} overtime` : ''}`;
@@ -202,7 +225,8 @@ export async function saveAttendance(ctx: Ctx, input: Record<string, unknown>): 
       continue;
     }
     if (!Object.hasOwn(STATUS_NAMES, raw)) { errors[field] = 'Choose one.'; continue; }
-    const status = raw as Status, overtime = overtimeOf(input[over], status, over, errors);
+    const status = raw as Status, overtime = over in input ? overtimeOf(input[over], status, over, errors) : wasHere(status) ? t.overtime : 0;
+    if (status === 'cover' && t.planned) { errors[field] = 'This is their own shift in the plan.'; continue; }
     if (status === t.status && overtime === t.overtime) continue;
     if (over in errors) continue;
     await put(ctx, day, t, status, overtime);

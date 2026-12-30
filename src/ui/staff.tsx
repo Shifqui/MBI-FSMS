@@ -24,7 +24,7 @@ export async function StaffApprovals({ ctx, salaries = true }: { ctx: Ctx; /** O
       {advances.map((a) => (
         <section key={a.id} className="card">
           <h2>{decides ? 'Salary advance to approve' : 'Salary advance waiting for the owner'}</h2>
-          <p><b>{a.name}, {money(a.rupees)}, given on {plainDay(a.givenOn)}.</b> {a.note}<br /><span className="quiet">{a.enteredBy}, {moment(a.enteredAt)}</span></p>
+          <p><b>{a.name}, {money(a.rupees)}, given on {plainDay(a.givenOn)}.</b> {a.note}{a.why && <><br />{a.why}</>}<br /><span className="quiet">{a.enteredBy}, {moment(a.enteredAt)}</span></p>
           {decides && <Form action={decideAdvanceAction} hidden={{ id: a.id }} submit="Approve" other={REFUSE} />}
         </section>
       ))}
@@ -34,7 +34,7 @@ export async function StaffApprovals({ ctx, salaries = true }: { ctx: Ctx; /** O
 
 export const PersonFields = ({ p, accounts, today }: { p?: Person; accounts: { id: number; name: string; role: Role }[]; today: string }) => (
   <div className="fields">
-    <Field label="Name" name="name" value={p?.name} /><Field label="Job" name="job" value={p?.job} hint="Such as pump operator, cashier or cleaner" />
+    <Field label="Name" name="name" value={p?.name} /><Field label="Job" name="job" value={p?.job} hint="Such as pumper, manager or accountant" />
     <Field label="Works" name="works" empty="Choose" value={p && (p.atPumps ? 'pumps' : 'day')} options={[{ value: 'pumps', text: 'In the shifts of the pumps' }, { value: 'day', text: 'By the day' }]} />
     <Field label="First working day" name="startedOn" type="date" value={p?.startedOn} max={p ? undefined : `${Number(today.slice(0, 4)) + 1}-12-31`} />
     <Field label="Phone" name="phone" value={p?.phone ?? undefined} /><Field label="EPF number" name="epfNo" value={p?.epfNo ?? undefined} hint="Printed on the salary slip" />
@@ -46,10 +46,11 @@ export const PayFields = ({ t, months, month }: { t?: Terms; months: string[]; m
   <div className="fields">
     <Field label="Paid" name="kind" empty="Choose" value={t?.kind} options={Object.entries(PAY_KINDS).map(([value, text]) => ({ value, text }))} />
     <Field label="Pay, Rs" name="rupees" numeric value={t?.rupees} hint="For one month, day or shift" />
-    <Field label="Allowance a month, Rs" name="allowance" numeric value={t?.allowance || undefined} hint="Leave empty if none. EPF is taken from it too." />
+    <Field label="Allowance a month, Rs" name="allowance" numeric value={t?.allowance || undefined} hint="Leave empty if none" />
+    <Field label="Refreshments, Rs for each day" name="dayAllowance" numeric value={t?.dayAllowance || undefined} hint="For each day the person comes. Leave empty if none." />
     <Field label="Overtime, Rs for one hour" name="overtimeRate" numeric value={t?.overtimeRate || undefined} hint="Leave empty if none. The law asks for at least 1.5 times the normal pay of an hour." />
-    <Field label="Paid leave, days a year" name="leaveDays" numeric value={t?.leaveDays} hint="In the first year, enter only the days that are left" />
-    <Field label="EPF and ETF" name="epf" value={t && !t.epf ? 'no' : 'yes'} options={[{ value: 'yes', text: 'Yes' }, { value: 'no', text: 'No' }]} />
+    <Field label="Paid leave, days a year" name="leaveDays" numeric value={t?.leaveDays ?? 0} hint="0 when there is no paid leave" />
+    <Field label="EPF and ETF" name="epf" empty="Choose" value={t && (t.epf ? 'yes' : 'no')} hint="The EPF Department asks for temporary, casual and shift staff too" options={[{ value: 'yes', text: 'Yes' }, { value: 'no', text: 'No' }]} />
     <Field label="From the start of" name="from" value={month} options={months.map((m) => ({ value: m, text: monthName(m) }))} />
   </div>
 );
@@ -59,7 +60,7 @@ export function workText(w: Work, byShift: boolean): string {
   return [
     `${byShift ? count(w.shifts, 'shifts') : count(w.days, 'days')} at work`,
     ...((byShift ? w.leaveShifts : w.leaveDays) ? [`${byShift ? count(w.leaveShifts, 'shifts') : count(w.leaveDays, 'days')} of paid leave`] : []),
-    ...(w.absentDays ? [`${count(w.absentDays, 'days')} absent without pay`] : []), ...(w.overtimeHours ? [`${count(w.overtimeHours, 'hours')} overtime`] : []),
+    ...(w.coverDays ? [`covered ${count(w.coverDays, 'days')} for someone`] : []), ...(w.absentDays ? [`${count(w.absentDays, 'days')} absent without pay`] : []), ...(w.overtimeHours ? [`${count(w.overtimeHours, 'hours')} overtime`] : []),
   ].join(', ');
 }
 

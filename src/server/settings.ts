@@ -19,6 +19,10 @@ export type Settings = {
   closingTime: string; adjustAlone: number; unusualFactor: number; averageDays: number;
   veryLowDays: number; offDayExtraDays: number; leadDays: number; waterLimit: number; closedMeterCorrections: boolean; moneyLimit: number; billDueDays: number;
   payRules: PayRules;
+  /** W15 */
+  shortFromSalary: boolean;
+  /** W9: what the manager gives without the owner, and up to which day of a month */
+  advanceLimit: { rupees: number; days: number };
   lowDays: (fuelId: number) => number;
 };
 
@@ -37,7 +41,9 @@ export async function getSettings(sql: Sql): Promise<Settings> {
     closedMeterCorrections: value('closed_meter_corrections') === 'on',
     moneyLimit: Number(value('money_difference_rupees')),
     billDueDays: Number(value('bill_due_days')),
-    payRules: { monthDays: Number(value('unpaid_day_divisor')), epfStaff: Number(value('epf_staff_pct')), epfStation: Number(value('epf_station_pct')), etf: Number(value('etf_pct')) },
+    payRules: { monthDays: Number(value('unpaid_day_divisor')), dayAllowanceInSalary: value('day_allowance_in_salary') === 'on', epfStaff: Number(value('epf_staff_pct')), epfStation: Number(value('epf_station_pct')), etf: Number(value('etf_pct')) },
+    shortFromSalary: value('short_from_salary') === 'on',
+    advanceLimit: { rupees: Number(value('advance_limit_rupees')), days: Number(value('advance_limit_days')) },
     lowDays: (fuelId) => Number(value('low_days', fuelId)),
   };
 }

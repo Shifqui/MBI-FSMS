@@ -5,7 +5,7 @@ MBI Fuel Station Management System. It keeps four things for one station:
 - **Fuel stock:** what comes in, what goes out through the pumps, and what should be left in each tank.
 - **Sales and cash:** fuel prices, sales in rupees, and the cash and card money of each shift next to what its pumps sold.
 - **Credit customers:** fuel given on credit, bills and payments.
-- **Staff:** who works which shift, attendance, salary advances and salaries.
+- **Staff:** who works which shift, attendance, salary advances and salaries, with the money an operator was short.
 
 Stock runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
 
@@ -21,8 +21,8 @@ Stock runs on meter readings and deliveries only. Neither tank has a dip chart t
 | See what credit customers owe, make bills, enter payments | | Yes | Yes |
 | Set credit limits | | | Yes |
 | See their own shifts, attendance and salaries | Yes | Yes | Yes |
-| Plan the shifts, mark attendance, enter salary advances, prepare salaries and mark them as paid | | Yes | Yes |
-| Set what people earn, approve advances and salaries | | | Yes |
+| Plan the shifts, mark attendance, give salary advances within the limit, prepare salaries and mark them as paid | | Yes | Yes |
+| Set what people earn, approve larger advances and salaries | | | Yes |
 | Enter fuel prices | | Yes | Yes, also for closed days |
 | Confirm deliveries, correct typing mistakes, check the tanks for water, close the day | | Yes | Yes |
 | Adjust stock | | Up to 10 L alone | Yes |

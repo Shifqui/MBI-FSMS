@@ -29,7 +29,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
   const levels = await tankLevels(ctx), alerts = await openAlerts(ctx.sql), costs = await latestCosts(ctx), sold = await sales(ctx, period, fuelId), waiting = (await openDeliveries(ctx)).filter((d) => d.status === 'waiting');
   const { waterLimit } = await getSettings(ctx.sql), water = await latestWater(ctx.sql), wet = levels.flatMap((t) => { const text = waterText(water.find((x) => x.tankId === t.tank.id), waterLimit); return text ? [{ t, text }] : []; }), different = await countDifferences(ctx.sql);
   const low = levels.filter((t) => alertLevel(t, alerts)), odd = levels.filter((t) => t.odd), behind = day.day < dayOf(ctx.now), valued = levels.every((t) => costs.has(t.tank.id));
-  const report = await moneyReport(ctx, period), last = report?.to, limit = (await getSettings(ctx.sql)).moneyLimit, soFar = await openMoney(ctx.sql, day, ctx.now);
+  const report = await moneyReport(ctx, period), last = report?.to, { moneyLimit: limit, shortFromSalary } = await getSettings(ctx.sql), soFar = await openMoney(ctx.sql, day, ctx.now);
   // What is counted on the open day, and the last closed one. Older ones stay in the list of closed days on the Sales and cash page.
   const out = [...soFar.checks.filter((c) => c.flagged && c.handovers.every((h) => h.confirmedAt)).map((check) => ({ day: day.day, check })), ...(report?.flagged.filter((x) => x.day === last) ?? [])];
   const credit = await accounts(ctx), owing = credit.filter((a) => a.owed !== 0).sort((a, b) => b.owed - a.owed), watch = credit.filter((a) => a.over || a.late), noLimit = credit.filter((a) => a.active && a.limit == null), noPay = await withoutPay(ctx.sql, ctx.now);
@@ -102,7 +102,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
         <section className="card">
           <h3>Money short and over, by operator</h3>
           <Table head={['Operator', 'Shifts', 'Short', 'Over']} numeric={[1, 2, 3]} empty="No money has been counted on these days." rows={report.operators.map((o) => ({ key: o.id, cells: [o.name, o.shifts, o.short ? money(o.short) : '0', o.over ? money(o.over) : '0'] }))} />
-          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. This only shows the differences. Nothing is taken from anyone’s salary.</p>
+          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. {shortFromSalary ? 'What an operator was short comes off their salary.' : 'This only shows the differences. Nothing is taken from anyone’s salary.'}</p>
         </section>
       </div>}
 
