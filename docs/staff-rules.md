@@ -2,7 +2,7 @@
 
 The rules behind the Staff page, the salaries and the page "My work". The code and the tests use the same numbers. The rules for money (M1 to M10) are in [`sales-and-cash-rules.md`](sales-and-cash-rules.md), those for credit (K1 to K12) in [`credit-rules.md`](credit-rules.md), and the fuel stock rules (T6, R5, C1 ...) in the document "Fuel stock rules for one station".
 
-**Owner** means that the station's owner decided it, on 30 December 2026. **Law** means that the figure comes from an official page, which was read on the same day. **Open** means that an answer is still missing, and the system has a switch or a figure for it on the Limits page. **Guess** is a detail nobody has been asked about, or has answered.
+**Owner** means that the station's owner decided it, on 30 December 2026. **Law** means that the figure comes from an official page, which was read on the same day. **Guess** is a detail that nobody has been asked about, or has answered.
 
 | | Rule | Status |
 |---|---|---|
@@ -23,7 +23,8 @@ The rules behind the Staff page, the salaries and the page "My work". The code a
 | W12 | After the money is given, the manager marks who was paid, how and when. A wrong entry can be taken out by the manager on the same day, and by the owner later. | Guess. There is no fixed pay day in the system, because nobody has named one. |
 | W13 | A person sees their own shifts, attendance and salaries, and nobody else's. A salary shows once the owner has approved it. The manager and the owner see everyone's. | Owner |
 | W14 | Paid leave can't go over the days that the owner has set for the year. | Guess. Nobody has paid leave now. |
-| W15 | What an operator was short in the shifts of a month comes off their salary, before an advance. Every shortage of a rupee or more counts, and money that was over in another shift does not make up for it. A shift that two operators can only be checked for together counts for neither. All days of the month have to be closed first. When a credit slip or a correction later makes a shortage smaller, the next salary gives the rest back. What does not fit in one salary comes off the next. | Owner, that it comes off the salary. Open: every shortage, only larger ones, or the total of the month after money over. It is switched off on the Limits page until that is answered. |
+| W15 | When an operator was short by more than Rs 100 in a shift, all of it comes off their salary of that month, before an advance. A smaller shortage is ignored, and money that was over in another shift does not make up for a shortage. The Rs 100 is the limit of M7, and each month keeps the limit it was sent with. The owner sees the amount before approving the salaries, and can switch this off on the Limits page. | Owner |
+| | A shift that two operators can only be checked for together counts for neither. All days of the month have to be closed first. When a credit slip or a correction later makes a shortage smaller, the next salary gives the difference back. What does not fit in one salary comes off the next. | Guess |
 
 ## What the system does not check
 

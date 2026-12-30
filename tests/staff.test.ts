@@ -423,9 +423,9 @@ describe('money short at the pumps (W15)', () => {
     return id;
   };
 
-  it('counts whole rupees short for the one who handed over the money', () => {
+  it('counts in full when a shift is short by more than the limit, for the one who handed over the money', () => {
     const check = (difference: number | null, ...ids: number[]) => ({ difference, handovers: ids.map((operatorId) => ({ operatorId })) }) as never;
-    expect([...shortOf([{ checks: [check(-120.5, 1), check(80, 1), check(-0.5, 1), check(null, 1), check(-30, 2, 2)] }, { checks: [check(-10, 1), check(-500, 1, 2)] }])]).toEqual([[1, 130.5], [2, 30]]);
+    expect([...shortOf([{ limit: 100, checks: [check(-120.5, 1), check(500, 1), check(-100, 1), check(null, 1), check(-130, 2, 2)] }, { limit: 0, checks: [check(-10, 1), check(-0.5, 1), check(-500, 1, 2)] }])]).toEqual([[1, 130.5], [2, 130]]);
   });
 
   it('comes off the salary once every day of the month is closed, and is given back when it was wrong', async () => {
@@ -437,10 +437,12 @@ describe('money short at the pumps (W15)', () => {
     await w.as(w.owner, (c) => sendSalaries(c, DEC));
     expect((await ownSalaries(ctx(w.operator)))[0]).toMatchObject({ short: 200, net: 44800 });
     expect((await salaryMonth(ctx(), JAN)).lines[0].short).toBe(0);
-    // The count was wrong: Rs 150 of it was there after all
+    await w.as(w.owner, (c) => changeSetting(c, 'money_difference_rupees', null, '500'));
+    expect((await salaryMonth(ctx(), JAN)).lines[0].short).toBe(0);
+    // The count was wrong: Rs 150 of it was there after all, and the Rs 50 that are left are under the limit of that month
     const [{ id }] = await w.db.query<{ id: number }>('select id from handover');
     await w.as(w.owner, (c) => askCorrection(c, { kind: 'handover_cash', subjectId: id, value: 39950, reason: 'Found in the safe' }));
-    expect((await salaryMonth(ctx(), JAN)).lines[0]).toMatchObject({ short: -150, net: 45150 });
+    expect((await salaryMonth(ctx(), JAN)).lines[0]).toMatchObject({ short: -200, net: 45200 });
     expect((await salaryMonth(ctx(), DEC)).lines[0].short).toBe(200);
   });
 

@@ -163,7 +163,7 @@ export async function salaryMonth(ctx: Ctx, month: string): Promise<Month> {
   need(ctx, 'manageStaff');
   const { sql } = ctx, run = await one(sql.query<Run>(`${RUN} and r.month = $1`, [month]));
   if (run) return { month, run, lines: await savedLines(sql, 'l.run_id = $1', [run.id]), blockers: [], back: null };
-  const end = monthEnd(month), people = (await listStaff(sql)).filter((p) => worksIn(p, month)), terms = await termsIn(sql, month), marks = Map.groupBy(await marksBetween(sql, month, end), (m) => m.staffId), extras = await extrasIn(sql, month), left = await advancesLeft(sql, end), { payRules, shortFromSalary } = await getSettings(sql), shorts = shortFromSalary ? await shortsLeft(ctx, month) : new Map<number, number>();
+  const end = monthEnd(month), people = (await listStaff(sql)).filter((p) => worksIn(p, month)), terms = await termsIn(sql, month), marks = Map.groupBy(await marksBetween(sql, month, end), (m) => m.staffId), extras = await extrasIn(sql, month), left = await advancesLeft(sql, end), { payRules, shortFromSalary, moneyLimit } = await getSettings(sql), shorts = shortFromSalary ? await shortsLeft(ctx, month, moneyLimit) : new Map<number, number>();
   const lines = people.filter((p) => terms.has(p.id)).map((p): Line => {
     const t = terms.get(p.id)!, work = tally(marks.get(p.id) ?? []), mine = extras.filter((x) => x.staffId === p.id), sum = (sign: 1 | -1) => round2(mine.reduce((a, x) => a + Math.max(0, x.rupees * sign), 0));
     const s = salary({ pay: t, work, part: partOfMonth(month, p.startedOn, p.leftOn), plus: sum(1), minus: sum(-1), short: shorts.get(p.id) ?? 0, owed: left.get(p.id) ?? 0, rules: payRules });
@@ -173,21 +173,22 @@ export async function salaryMonth(ctx: Ctx, month: string): Promise<Month> {
   return { month, run: null, lines, blockers: await blockers(ctx, month, people, new Set(terms.keys()), lines, shortFromSalary), back };
 }
 
-/** W15: what each operator was short on closed days. Less than a rupee is rounding. Shifts of two people that can only be checked together belong to neither. */
-export function shortOf(days: Pick<DayMoney, 'checks'>[]): Map<number, number> {
+/** W15: what each operator was short on closed days. A shift that is short by more than the limit counts in full, and any other counts for nothing. Less than a rupee is rounding. Shifts of two people that can only be checked together belong to neither. */
+export function shortOf(days: (Pick<DayMoney, 'checks'> & { limit: number })[]): Map<number, number> {
   const short = new Map<number, number>();
-  for (const c of days.flatMap((d) => d.checks)) {
-    const who = [...new Set(c.handovers.map((h) => h.operatorId))];
-    if (c.difference != null && c.difference <= -1 && who.length === 1) short.set(who[0], round2((short.get(who[0]) ?? 0) - c.difference));
+  for (const d of days) for (const c of d.checks) {
+    const who = [...new Set(c.handovers.map((h) => h.operatorId))], missing = -(c.difference ?? 0);
+    if (missing >= 1 && missing > d.limit && who.length === 1) short.set(who[0], round2((short.get(who[0]) ?? 0) + missing));
   }
   return short;
 }
 
-/** W15: what each person was short, minus what salaries already took off. Earlier months are worked out again, so a slip that is found late gives the money back. */
-async function shortsLeft(ctx: Ctx, month: string): Promise<Map<number, number>> {
-  const days = await ctx.sql.query<Day>(
-    `select id, day::text as day, closed_at as "closedAt" from stock_day d where closed_at is not null and (day between $1 and $2 or exists (select 1 from salary_run r where r.cancelled_at is null and r.takes_short and r.month < $1 and r.month = date_trunc('month', d.day)::date)) order by day`, [month, monthEnd(month)]);
-  const found = shortOf(await closedMoney(ctx, days)), taken = new Map((await ctx.sql.query<{ id: number; rupees: number }>('select l.staff_id as id, sum(l.short)::float8 as rupees from salary_line l join salary_run r on r.id = l.run_id where r.cancelled_at is null group by 1')).map((r) => [r.id, r.rupees]));
+/** W15: what each person was short, minus what salaries already took off. Earlier months are worked out again with the limit they were sent with, so a slip that is found late gives the money back. */
+async function shortsLeft(ctx: Ctx, month: string, limit: number): Promise<Map<number, number>> {
+  const days = await ctx.sql.query<Day & { limit: number }>(
+    `select d.id, d.day::text as day, d.closed_at as "closedAt", coalesce(r.short_limit, $3)::float8 as limit from stock_day d left join salary_run r on r.cancelled_at is null and r.short_limit is not null and r.month < $1 and r.month = date_trunc('month', d.day)::date
+     where d.closed_at is not null and (d.day between $1 and $2 or r.id is not null) order by d.day`, [month, monthEnd(month), limit]);
+  const limits = new Map(days.map((d) => [d.id, d.limit])), found = shortOf((await closedMoney(ctx, days)).map((d) => ({ checks: d.checks, limit: limits.get(d.day.id)! }))), taken = new Map((await ctx.sql.query<{ id: number; rupees: number }>('select l.staff_id as id, sum(l.short)::float8 as rupees from salary_line l join salary_run r on r.id = l.run_id where r.cancelled_at is null group by 1')).map((r) => [r.id, r.rupees]));
   return new Map((await listStaff(ctx.sql)).filter((p) => p.userId).map((p) => [p.id, round2((found.get(p.userId!) ?? 0) - (taken.get(p.id) ?? 0))]));
 }
 
@@ -218,10 +219,10 @@ export const totalOf = (lines: Line[], key: 'net' | 'epfStaff' | 'epfStation' | 
 export async function sendSalaries(ctx: Ctx, month: unknown): Promise<{ waiting: boolean; month: string }> {
   need(ctx, 'manageStaff');
   if (!isMonth(month)) throw new RuleError('Choose a month.');
-  const m = await salaryMonth(ctx, month), waiting = !can(ctx.user.role, 'approve'), { shortFromSalary } = await getSettings(ctx.sql);
+  const m = await salaryMonth(ctx, month), waiting = !can(ctx.user.role, 'approve'), { shortFromSalary, moneyLimit } = await getSettings(ctx.sql);
   if (m.run) throw new RuleError('These salaries are already sent. Load the page again.');
   if (m.blockers.length) throw new RuleError(m.blockers.join(' '));
-  const [{ id }] = await ctx.sql.query<{ id: number }>('insert into salary_run (month, takes_short, sent_by, sent_at, approved_by, approved_at) values ($1, $2, $3, $4, $5, $6) returning id', [month, shortFromSalary, ctx.user.id, ctx.now, waiting ? null : ctx.user.id, waiting ? null : ctx.now]);
+  const [{ id }] = await ctx.sql.query<{ id: number }>('insert into salary_run (month, short_limit, sent_by, sent_at, approved_by, approved_at) values ($1, $2, $3, $4, $5, $6) returning id', [month, shortFromSalary ? moneyLimit : null, ctx.user.id, ctx.now, waiting ? null : ctx.user.id, waiting ? null : ctx.now]);
   const columns = Object.entries(NUMBERS);
   for (const l of m.lines) {
     const values = l as unknown as Record<string, number>;
