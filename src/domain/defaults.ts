@@ -1,9 +1,10 @@
 // Every starting value that a person may still want to change, in one place.
-// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md and K rules in docs/credit-rules.md.
+// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md, K rules in docs/credit-rules.md and W rules in docs/staff-rules.md.
 // After the first start these are rows in the database: the owner changes them on the Limits page,
 // and the manager or owner changes fuels, tanks, pumps and shift times on the Setup page.
 
-export type Status = 'Confirmed' | 'Proposal' | 'Open';
+/** Law: set by law, so it changes only when the law does */
+export type Status = 'Confirmed' | 'Proposal' | 'Open' | 'Law';
 
 export type SettingName =
   | 'closing_time'
@@ -17,7 +18,11 @@ export type SettingName =
   | 'water_limit_cm'
   | 'closed_meter_corrections'
   | 'money_difference_rupees'
-  | 'bill_due_days';
+  | 'bill_due_days'
+  | 'epf_staff_pct'
+  | 'epf_station_pct'
+  | 'etf_pct'
+  | 'unpaid_day_divisor';
 
 export type SettingSpec = {
   label: string;
@@ -81,6 +86,23 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   bill_due_days: {
     label: 'Days to pay a bill', help: 'A bill of a credit customer is late when it is not paid this many days after it was made. Bills that are already made keep their date.',
     rule: 'K6', status: 'Proposal', kind: 'whole', unit: 'days', min: 0, max: 120, value: '14',
+  },
+  // EPF and ETF as the EPF Department and the ETF Board gave them on 30 December 2026: epf.lk and etfb.lk
+  epf_staff_pct: {
+    label: 'EPF from the salary', help: 'Taken off each salary. It is worked out from the pay and the allowance, not from overtime or a bonus. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W7', status: 'Law', kind: 'number', unit: 'percent', min: 0, max: 100, value: '8',
+  },
+  epf_station_pct: {
+    label: 'EPF from the station', help: 'Paid by the station on top of each salary. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W7', status: 'Law', kind: 'number', unit: 'percent', min: 0, max: 100, value: '12',
+  },
+  etf_pct: {
+    label: 'ETF from the station', help: 'Paid by the station on top of each salary. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W7', status: 'Law', kind: 'number', unit: 'percent', min: 0, max: 100, value: '3',
+  },
+  unpaid_day_divisor: {
+    label: 'Days in a month’s pay', help: 'For people who are paid by the month. With 30, a day without pay takes off one thirtieth of the month’s pay. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W6', status: 'Open', kind: 'whole', unit: 'days', min: 20, max: 31, value: '30',
   },
 };
 

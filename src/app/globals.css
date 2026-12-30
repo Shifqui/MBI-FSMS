@@ -91,6 +91,12 @@ button, input, select { font: inherit; color: inherit; }
 
 @media (max-width: 560px) { .page { padding: 18px 14px 80px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } }
 
+/* The plan of a week. The first column stays in view when the rest is scrolled on a phone. */
+.plan th:first-child, .plan td:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); min-width: 128px; } .plan td { padding: 8px 8px 8px 0; vertical-align: middle; } .plan .today { color: var(--ink); }
+.plan select { width: 100%; min-width: 116px; min-height: 44px; border: 1.5px solid #7c8b93; border-radius: 9px; background: #fff; padding: 4px 6px; font-size: 16px; } .plan select[aria-invalid='true'] { border-color: var(--warn); border-width: 2px; } .plan select:has(option[value='']:checked) { border-style: dashed; color: var(--quiet); }
+.plan input[type='checkbox'] { display: block; width: 26px; height: 26px; margin: 0; accent-color: var(--main); } .plan label { display: flex; align-items: center; min-height: 44px; min-width: 44px; }
+.turn { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 130px; gap: 8px 16px; align-items: start; } .turn > :first-child { align-self: center; } @media (max-width: 720px) { .turn { grid-template-columns: minmax(0, 1fr) 120px; } .turn > :first-child { grid-column: 1 / -1; } }
+
 /* A bill, on the screen and on paper */
 .bill .line { align-items: flex-start; } .bill .line > :last-child { text-align: right; }
 @media print { @page { margin: 15mm; } body { background: #fff; font-size: 12pt; } .bar, .nav, .noprint, .notice { display: none !important; } .page { max-width: none; padding: 0; } .bill { border: 0; padding: 0; } .bill .scroll { overflow: visible; } .bill table, .bill .facts { font-size: 11pt; } .bill th, .bill td, .bill .facts > div { padding-top: 4px; padding-bottom: 4px; } .bill tr, .bill .facts > div { break-inside: avoid; } }

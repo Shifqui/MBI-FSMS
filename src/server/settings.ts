@@ -1,5 +1,6 @@
 import { SETTINGS, type SettingName } from '@/domain/defaults';
 import { parseNumber } from '@/domain/numbers';
+import type { PayRules } from '@/domain/pay';
 import { dayOf, isDay, longDay } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, text, type Ctx } from './context';
@@ -17,6 +18,7 @@ export function currentSettings(sql: Sql): Promise<SettingRow[]> {
 export type Settings = {
   closingTime: string; adjustAlone: number; unusualFactor: number; averageDays: number;
   veryLowDays: number; offDayExtraDays: number; leadDays: number; waterLimit: number; closedMeterCorrections: boolean; moneyLimit: number; billDueDays: number;
+  payRules: PayRules;
   lowDays: (fuelId: number) => number;
 };
 
@@ -35,6 +37,7 @@ export async function getSettings(sql: Sql): Promise<Settings> {
     closedMeterCorrections: value('closed_meter_corrections') === 'on',
     moneyLimit: Number(value('money_difference_rupees')),
     billDueDays: Number(value('bill_due_days')),
+    payRules: { monthDays: Number(value('unpaid_day_divisor')), epfStaff: Number(value('epf_staff_pct')), epfStation: Number(value('epf_station_pct')), etf: Number(value('etf_pct')) },
     lowDays: (fuelId) => Number(value('low_days', fuelId)),
   };
 }

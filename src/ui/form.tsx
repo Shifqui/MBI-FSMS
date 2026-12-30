@@ -88,6 +88,12 @@ export function Field({ label, name, type = 'text', value, hint, numeric, autoCo
   );
 }
 
+/** A choice without a visible label, for a table whose row and column already say what it is */
+export function Choice({ label, name, value, options, empty }: { label: string; name: string; value?: string | number; options: { value: string | number; text: string }[]; empty: string }) {
+  const error = useContext(Errors)[name];
+  return <select aria-label={label} name={name} defaultValue={value ?? ''} aria-invalid={!!error} title={error}><option value="">{empty}</option>{options.map((o) => <option key={o.value} value={o.value}>{o.text}</option>)}</select>;
+}
+
 /** A group of tick boxes. Each one sends its own name; an error for the group comes back under the name of the group. */
 export function Checks({ label, name, items }: { label: string; name: string; items: { name: string; text: string; hint?: string; on?: boolean }[] }) {
   const id = useId(), error = useContext(Errors)[name];

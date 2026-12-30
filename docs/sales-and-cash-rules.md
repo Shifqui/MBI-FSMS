@@ -20,4 +20,4 @@ The rules behind the Sales and cash page. The code and the tests use the same nu
 | M9 | The manager corrects a counting mistake until the day is closed. After that the owner has to approve it. | Guess |
 | M10 | The manager and the owner see the sales and the differences. The operator sees only what they handed over. Nothing is taken from anyone's salary. | Confirmed |
 
-Fuel on credit has its own rules, K1 to K12, in [`credit-rules.md`](credit-rules.md).
+Fuel on credit has its own rules, K1 to K12, in [`credit-rules.md`](credit-rules.md). Shifts, attendance and salaries have theirs, W1 to W14, in [`staff-rules.md`](staff-rules.md).
