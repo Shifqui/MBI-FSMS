@@ -1,9 +1,9 @@
 # Working on this project
 
-- The rules this system follows are numbered (T6, R5, C1 ...) in the document "Fuel stock rules for one station". Code comments, tests and `src/domain/defaults.ts` use the same numbers. The rules for sales and cash (M1 to M10) are in `docs/sales-and-cash-rules.md`. When a rule changes, change the document, the code and its test together.
+- The rules this system follows are numbered (T6, R5, C1 ...) in the document "Fuel stock rules for one station". Code comments, tests and `src/domain/defaults.ts` use the same numbers. The rules for sales and cash (M1 to M10) are in `docs/sales-and-cash-rules.md`, and those for credit customers (K1 to K12) in `docs/credit-rules.md`. When a rule changes, change the document, the code and its test together.
 - `src/domain` holds the calculations and has no database or screens in it. `src/server` holds the rules that read and write records. `src/app` and `src/ui` are the screens.
 - Every change to records goes through `change()` in `src/server/context.ts`, checks the role with `need()`, and writes an `audit()` entry. Records are replaced or cancelled, never deleted or overwritten (C1). The database refuses deletes.
-- Never send expected stock, costs, losses, sales or money that is short to a pump operator's screen (P2, P3, M10). Strip them on the server, not in the page.
+- Never send expected stock, costs, losses, sales, money that is short or what a customer owes to a pump operator's screen (P2, P3, M10, K11). Strip them on the server, not in the page.
 - Limits that are still guesses live in `src/domain/defaults.ts` with their status.
 - A change to the database is a new file in `db/migrations`. Do not edit one that has been used.
 - Text on screens is plain English for people at a fuel station. No rule numbers on screens.

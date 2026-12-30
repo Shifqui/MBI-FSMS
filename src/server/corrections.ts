@@ -1,4 +1,4 @@
-import { litres as show, money, parseNumber, reading } from '@/domain/numbers';
+import { exactLitres, litres as show, money, parseNumber, reading } from '@/domain/numbers';
 import { can } from '@/domain/roles';
 import { plainDay } from '@/domain/time';
 import type { Sql } from './db';
@@ -10,11 +10,14 @@ import { replaceMoney } from './handovers';
 import { handoversOf } from './money';
 import { replaceReading } from './readings';
 import { hours } from './shifts';
+import { addLateSlip, cancelSlip, decideLateSlip, findSlip, needNoBill, replaceSlip, slipName, type Slip } from './slips';
 import { saveResults } from './closing';
 import { updateAlerts } from './stock';
 
 // closing_reading also covers a reading at the end of a shift
-export type CorrectionKind = 'delivery_litres' | 'delivery_cost' | 'delivery_cancel' | 'starting_figure' | 'closing_reading' | 'handover_cash' | 'handover_card';
+export type CorrectionKind = 'delivery_litres' | 'delivery_cost' | 'delivery_cancel' | 'starting_figure' | 'closing_reading' | 'handover_cash' | 'handover_card'
+  | 'credit_litres' | 'credit_cancel' | 'credit_add';
+const isCredit = (kind: CorrectionKind) => kind.startsWith('credit_'), takesOut = (kind: CorrectionKind) => kind === 'delivery_cancel' || kind === 'credit_cancel';
 export type Correction = {
   id: number; kind: CorrectionKind; subjectId: number; day: string | null; oldValue: number; newValue: number; reason: string;
   status: 'waiting' | 'approved' | 'refused'; askedBy: string; askedAt: Date; what: string;
@@ -43,6 +46,11 @@ async function findSubject(sql: Sql, kind: CorrectionKind, id: number): Promise<
     const cash = kind === 'handover_cash';
     return h && day ? { dayId: day.id, closed: !!day.closedAt, from: day.day, value: cash ? h.cash : h.card, what: `${cash ? 'Cash' : 'Card total'} from ${h.operator} on ${plainDay(day.day)}, ${h.name}` } : null;
   }
+  if (kind === 'credit_litres' || kind === 'credit_cancel' || kind === 'credit_add') {
+    const s = await findSlip(sql, id);
+    if (!s || (s.status === 'waiting') !== (kind === 'credit_add')) return null;
+    return { dayId: s.dayId, closed: s.closed, from: s.day, value: kind === 'credit_add' ? 0 : s.litres, what: `${{ credit_litres: 'Litres on ', credit_cancel: 'Take out ', credit_add: 'Forgotten: ' }[kind]}${slipName(s)}, ${s.fuel}` };
+  }
   const d = await findDelivery(sql, id);
   if (!d || d.status !== 'confirmed') return null;
   const name = `delivery of ${d.fuel} on ${plainDay(d.day)}, invoice ${d.invoiceNo}`;
@@ -52,9 +60,9 @@ async function findSubject(sql: Sql, kind: CorrectionKind, id: number): Promise<
   };
 }
 
-const showValue = (kind: CorrectionKind, v: number) => (kind === 'closing_reading' ? reading(v) : kind === 'handover_cash' || kind === 'handover_card' ? money(v) : kind === 'delivery_cost' ? `Rs ${v}` : `${show(v)} L`);
+const showValue = (kind: CorrectionKind, v: number) => (isCredit(kind) ? exactLitres(v) : kind === 'closing_reading' ? reading(v) : kind === 'handover_cash' || kind === 'handover_card' ? money(v) : kind === 'delivery_cost' ? `Rs ${v}` : `${show(v)} L`);
 export const correctionText = (c: Pick<Correction, 'kind' | 'oldValue' | 'newValue'>) =>
-  c.kind === 'delivery_cancel' ? `${showValue(c.kind, c.oldValue)} comes off the stock` : `${showValue(c.kind, c.oldValue)} to ${showValue(c.kind, c.newValue)}`;
+  c.kind === 'credit_add' ? `${showValue(c.kind, c.newValue)} on credit` : c.kind === 'credit_cancel' ? `${showValue(c.kind, c.oldValue)} no longer on credit` : c.kind === 'delivery_cancel' ? `${showValue(c.kind, c.oldValue)} comes off the stock` : `${showValue(c.kind, c.oldValue)} to ${showValue(c.kind, c.newValue)}`;
 
 const LIST = `select c.id, c.kind, c.subject_id as "subjectId", d.day::text as day, c.old_value::float8 as "oldValue", c.new_value::float8 as "newValue", c.reason, c.status, u.name as "askedBy", c.asked_at as "askedAt"
   from correction_request c join app_user u on u.id = c.asked_by left join stock_day d on d.id = c.stock_day_id`;
@@ -87,6 +95,14 @@ async function apply(ctx: Ctx, kind: CorrectionKind, subjectId: number, value: n
   } else if (kind === 'handover_cash' || kind === 'handover_card') {
     await replaceMoney(ctx, subjectId, kind === 'handover_cash' ? { cash: value } : { card: value }, reason);
     return []; // The sales and the stock stay as they are
+  } else if (kind === 'credit_litres' || kind === 'credit_cancel') {
+    const slip = (await findSlip(ctx.sql, subjectId))!;
+    needNoBill(slip);
+    if (kind === 'credit_cancel') await cancelSlip(ctx, slip.id, reason); else await replaceSlip(ctx, slip, { litres: value }, reason);
+    return [];
+  } else if (kind === 'credit_add') {
+    await decideLateSlip(ctx, subjectId, true);
+    return [];
   } else if (kind === 'delivery_cancel') {
     await ctx.sql.query(`update delivery set status = 'cancelled', change_reason = $2 where id = $1`, [subjectId, reason]);
   } else {
@@ -103,9 +119,10 @@ export async function askCorrection(ctx: Ctx, input: { kind: CorrectionKind; sub
   const s = await findSubject(ctx.sql, input.kind, input.subjectId);
   if (!s) throw new RuleError('This record has already been changed. Load the page again.');
   if (input.kind === 'closing_reading' && !(await getSettings(ctx.sql)).closedMeterCorrections) throw new RuleError('A meter reading is final once the day is closed. The owner can change this on the Limits page.');
-  if (!s.closed && input.kind !== 'starting_figure') throw new RuleError(`This day is still open, so correct it on the ${input.kind.startsWith('handover') ? 'Sales and cash' : 'Closing'} page.`);
-  const value = input.kind === 'delivery_cancel' ? 0 : parseNumber(input.value);
-  if (value == null || (value === 0 && (input.kind === 'delivery_litres' || input.kind === 'delivery_cost'))) throw new RuleError('Enter the right figure.', { value: 'Enter the right figure.' });
+  if (!s.closed && input.kind !== 'starting_figure') throw new RuleError(`This day is still open, so correct it on the ${input.kind.startsWith('handover') || isCredit(input.kind) ? 'Sales and cash' : 'Closing'} page.`);
+  if (isCredit(input.kind)) needNoBill((await findSlip(ctx.sql, input.subjectId))!);
+  const value = takesOut(input.kind) ? 0 : parseNumber(input.value);
+  if (value == null || (value === 0 && (input.kind === 'delivery_litres' || input.kind === 'delivery_cost' || input.kind === 'credit_litres'))) throw new RuleError('Enter the right figure.', { value: 'Enter the right figure.' });
   if (value === s.value) throw new RuleError('This is the figure already on record.', { value: 'This is the figure already on record.' });
   const reason = text(input.reason, 'reason', 'Write what went wrong.');
   if (await one(ctx.sql.query(`select 1 from correction_request where kind = $1 and subject_id = $2 and status = 'waiting'`, [input.kind, input.subjectId]))) throw new RuleError('A correction for this is already waiting for the owner.');
@@ -122,6 +139,13 @@ export async function askCorrection(ctx: Ctx, input: { kind: CorrectionKind; sub
   return { waiting };
 }
 
+/** K4: a slip that was found after its day was closed. It counts once the owner approves it. */
+export async function askLateSlip(ctx: Ctx, input: Record<string, unknown>): Promise<{ waiting: boolean; slip: Slip }> {
+  need(ctx, 'askCorrection');
+  const slip = await addLateSlip(ctx, input);
+  return { slip, ...(await askCorrection(ctx, { kind: 'credit_add', subjectId: slip.id, value: slip.litres, reason: input.reason })) };
+}
+
 export async function decideCorrection(ctx: Ctx, id: number, approve: boolean) {
   need(ctx, 'approve');
   const c = await one(ctx.sql.query<Correction>(`${LIST} where c.id = $1 and c.status = 'waiting'`, [id]));
@@ -130,6 +154,7 @@ export async function decideCorrection(ctx: Ctx, id: number, approve: boolean) {
   if (approve && (!s || s.value !== c.oldValue)) throw new RuleError('The record has changed since this was asked. Refuse it, and ask again if it is still wrong.');
   await ctx.sql.query('update correction_request set status = $2, decided_by = $3, decided_at = $4 where id = $1', [id, approve ? 'approved' : 'refused', ctx.user.id, ctx.now]);
   const days = approve ? await apply(ctx, c.kind, c.subjectId, c.newValue, c.reason) : null;
+  if (!approve && c.kind === 'credit_add') await decideLateSlip(ctx, c.subjectId, false);
   await audit(ctx, {
     action: `correction ${approve ? 'approved' : 'refused'}`, subject: 'correction_request', id, old: c.oldValue, new: c.newValue, reason: c.reason, approvedBy: approve ? ctx.user.id : null,
     summary: `${s?.what ?? 'Record'}: ${correctionText(c)}, asked by ${c.askedBy}${days?.length ? `. Days worked out again: ${days.map(plainDay).join(', ')}` : ''}`,

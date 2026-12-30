@@ -1,5 +1,6 @@
 import { litres, reading } from '@/domain/numbers';
 import { addDays, dayOf, longDay, plainDay } from '@/domain/time';
+import { letterhead } from '@/server/accounts';
 import { listHolidays } from '@/server/settings';
 import { hours, shiftsFrom, type Shift } from '@/server/shifts';
 import { listFuels, listNozzles, listTanks, openDay, type Fuel, type Tank } from '@/server/station';
@@ -7,7 +8,7 @@ import { openingReadings } from '@/server/readings';
 import { hasClosedDay, waitingCorrections } from '@/server/corrections';
 import { Field, Form } from '@/ui/form';
 import { Code, Fold } from '@/ui/parts';
-import { addHolidayAction, addNozzleAction, addPumpAction, askCorrectionAction, correctStartReadingAction, removeHolidayAction, saveFuelAction, saveTankAction, setShiftsAction, startStationAction, switchOffAction } from '../../actions';
+import { addHolidayAction, addNozzleAction, addPumpAction, askCorrectionAction, correctStartReadingAction, letterheadAction, removeHolidayAction, saveFuelAction, saveTankAction, setShiftsAction, startStationAction, switchOffAction } from '../../actions';
 import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Setup' };
@@ -42,7 +43,7 @@ const Switch = ({ kind, id, off }: { kind: 'tank' | 'nozzle'; id: number; off: b
 );
 
 export default async function Setup() {
-  const ctx = await pageCtx('setUp'), { sql, now } = ctx, day = await openDay(sql), today = dayOf(now), started = !!day, isOwner = ctx.user.role === 'owner';
+  const ctx = await pageCtx('setUp'), { sql, now } = ctx, day = await openDay(sql), today = dayOf(now), started = !!day, isOwner = ctx.user.role === 'owner', top = await letterhead(sql);
   const tanks = await listTanks(sql), nozzles = await listNozzles(sql), fuels = await listFuels(sql), pumps = await sql.query<{ id: number; name: string }>('select id, name from pump order by id'), holidays = await listHolidays(sql, today), shifts = (await shiftsFrom(sql, day?.day ?? today)).sort((a, b) => a.starts.localeCompare(b.starts));
   const newest = (pumpId: number) => shifts.filter((s) => s.pumpId === pumpId && !s.offFrom);
   const closed = await hasClosedDay(sql), starts = started ? await openingReadings(sql, '0001-01-01') : new Map<number, number>(), asked = await waitingCorrections(ctx);
@@ -127,6 +128,13 @@ export default async function Setup() {
           </li>
         ))}</ul>
         <Fold title="Add a fuel"><Form action={saveFuelAction} submit="Add fuel"><FuelFields /></Form></Fold>
+      </section>
+
+      <section className="card">
+        <h2>Address on the bills</h2>
+        <p>Printed at the top of the bills for credit customers, under the name {top.name}.</p>
+        <p>{top.address || top.phone ? [top.address, top.phone].filter(Boolean).join(', ') : <span className="quiet">Nothing entered yet.</span>}</p>
+        <Fold title="Change" look="link"><Form action={letterheadAction} submit="Save"><div className="fields"><Field label="Address" name="address" value={top.address ?? undefined} /><Field label="Phone" name="phone" value={top.phone ?? undefined} /></div></Form></Fold>
       </section>
 
       <section className="card">

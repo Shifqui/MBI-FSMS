@@ -3,25 +3,13 @@ import { can, type Role } from '@/domain/roles';
 import { plainDay } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, text, type Ctx } from './context';
-import { handoversOf, keyOf, openMoney, type Handover } from './money';
-import type { Day } from './station';
-
-const openDays = (sql: Sql) => sql.query<Day>('select id, day::text as day, closed_at as "closedAt" from stock_day where closed_at is null order by day');
+import { handoversOf, openMoney, type Handover } from './money';
+import { seenAt } from './shift-readings';
+import { openDays, type Day } from './station';
 
 export type Worker = { id: number; name: string; role: Role };
 /** Everyone who can have worked a shift, operators first */
 export const listWorkers = (sql: Sql) => sql.query<Worker>(`select id, name, role from app_user where active order by (role = 'operator') desc, name`);
-
-/** Who read or checked the meters of each shift. That is most likely the person who worked it. */
-async function seenAt(sql: Sql, dayId: number): Promise<Map<string, number[]>> {
-  const rows = await sql.query<{ pumpId: number; shiftId: number | null; userId: number }>(
-    `select n.pump_id as "pumpId", m.pump_shift_id as "shiftId", m.entered_by as "userId" from meter_entry m join nozzle n on n.id = m.nozzle_id join app_user u on u.id = m.entered_by
-     where m.stock_day_id = $1 and m.kind in ('shift', 'closing') and m.replaced_by_id is null and m.cancelled_at is null and u.role = 'operator'
-     union select n.pump_id, c.pump_shift_id, c.checked_by from start_check c join nozzle n on n.id = c.nozzle_id join app_user u on u.id = c.checked_by where c.stock_day_id = $1 and u.role = 'operator'`, [dayId]);
-  const seen = new Map<string, number[]>();
-  for (const r of rows) seen.set(keyOf(r.pumpId, r.shiftId), [...(seen.get(keyOf(r.pumpId, r.shiftId)) ?? []), r.userId]);
-  return seen;
-}
 
 /** by: the operator who most likely worked it */
 export type OpenShift = { key: string; name: string; mine: boolean; by: number | null };

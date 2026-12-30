@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { can } from '@/domain/roles';
-import { litres, money } from '@/domain/numbers';
+import { exactLitres, litres, money } from '@/domain/numbers';
 import { clock, dayOf, plainDay, shortDay, timeOf } from '@/domain/time';
+import { customerChoices } from '@/server/accounts';
 import { startTurns } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
 import { ownHandovers, shiftsToHandOver } from '@/server/handovers';
 import { dayDips } from '@/server/readings';
 import { getSettings } from '@/server/settings';
+import { ownSlips } from '@/server/slips';
 import { hours } from '@/server/shifts';
 import { entryDay, turnsOf, type Turn } from '@/server/shift-readings';
 import { listTanks, needOpenDay, tankInUse } from '@/server/station';
@@ -22,6 +24,7 @@ export default async function Readings() {
   const tanks = (await listTanks(ctx.sql)).filter((t) => tankInUse(t, day.day)), deliveries = (await openDeliveries(ctx)).filter((d) => d.status !== 'cancelled');
   const today = dayOf(ctx.now), settled = turns.filter((t) => t.status === 'read' || t.status === 'marked').length, next = turns.find((t) => t.status === 'open' && t.due), first = starts.find((s) => s.due);
   const toHandOver = await shiftsToHandOver(ctx), handed = await ownHandovers(ctx), mine = toHandOver.some((d) => d.shifts.some((s) => s.mine));
+  const onCredit = (await customerChoices(ctx)).length > 0, slips = await ownSlips(ctx);
   const href = (t: Turn) => (t.shift ? `/readings/shift/${t.shift.id}` : `/readings/pump/${t.pumpId}`), when = (t: Turn) => (t.shift ? hours(t.shift) : `Read at ${clock(closingTime)}`);
   return (
     <>
@@ -49,6 +52,13 @@ export default async function Readings() {
             : <div key={`${t.pumpId}-${t.shift?.id}`} className="item">{t.status === 'read' || t.status === 'marked' ? <Done /> : <ToDo />}{about}<span className="quiet">{t.status === 'read' ? `Saved ${clock(timeOf(t.read!.at))}` : t.status === 'marked' ? 'No readings' : t.status === 'missed' ? 'Missing. Tell the manager' : ''}</span></div>;
         })}</div>
       </section>
+
+      {onCredit && <section className="card">
+        <h2>Fuel on credit</h2>
+        <p>See who can have fuel on credit, and enter each slip before you hand over the money.</p>
+        {slips.length > 0 && <div>{slips.map((s) => <div key={s.id} className="item"><Done /><span className="grow"><span className="strong">{s.customer}</span><span className="quiet">Slip {s.slipNo}, {exactLitres(s.litres)} of {s.fuel}</span></span></div>)}</div>}
+        <Link className="button secondary" href="/readings/credit">Enter a credit slip</Link>
+      </section>}
 
       {(toHandOver.length > 0 || handed.length > 0) && <section className="card">
         <h2>Money of the shift</h2>

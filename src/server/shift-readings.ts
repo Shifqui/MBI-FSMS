@@ -1,4 +1,5 @@
 import { runMeter } from '@/domain/meters';
+import { keyOf } from '@/domain/money';
 import { reading, round2 } from '@/domain/numbers';
 import { addDays, at, clock, dayOf, plainDay } from '@/domain/time';
 import type { Sql } from './db';
@@ -42,6 +43,17 @@ export async function entryDay(sql: Sql, now: Date): Promise<{ day: Day; states:
   if (day.day >= dayOf(now) || !states.every((s) => s.finished)) return { day, states };
   const date = addDays(day.day, 1), next = (await one(sql.query<Day>('select id, day::text as day, closed_at as "closedAt" from stock_day where day = $1', [date]))) ?? { id: 0, day: date, closedAt: null };
   return { day: next, states: await nozzleStates(sql, next) };
+}
+
+/** Who read or checked the meters of each shift. That is most likely the person who worked it. */
+export async function seenAt(sql: Sql, dayId: number): Promise<Map<string, number[]>> {
+  const rows = await sql.query<{ pumpId: number; shiftId: number | null; userId: number }>(
+    `select n.pump_id as "pumpId", m.pump_shift_id as "shiftId", m.entered_by as "userId" from meter_entry m join nozzle n on n.id = m.nozzle_id join app_user u on u.id = m.entered_by
+     where m.stock_day_id = $1 and m.kind in ('shift', 'closing') and m.replaced_by_id is null and m.cancelled_at is null and u.role = 'operator'
+     union select n.pump_id, c.pump_shift_id, c.checked_by from start_check c join nozzle n on n.id = c.nozzle_id join app_user u on u.id = c.checked_by where c.stock_day_id = $1 and u.role = 'operator'`, [dayId]);
+  const seen = new Map<string, number[]>();
+  for (const r of rows) seen.set(keyOf(r.pumpId, r.shiftId), [...(seen.get(keyOf(r.pumpId, r.shiftId)) ?? []), r.userId]);
+  return seen;
 }
 
 /** What a nozzle had sold when its last shift ended */
@@ -105,6 +117,9 @@ export async function markShift(ctx: Ctx, shiftId: number, input: Record<string,
   if (turn.status === 'marked') throw new RuleError('This shift is already marked.');
   if (why === 'not_worked' && (await one(ctx.sql.query('select 1 from handover h join handover_shift s on s.handover_id = h.id where h.stock_day_id = $1 and s.pump_shift_id = $2 and h.cancelled_at is null', [day.id, shiftId])))) {
     throw new RuleError('Money was handed over for this shift. Take that out first, on the Sales and cash page.', { why: 'Money was handed over for it.' });
+  }
+  if (why === 'not_worked' && (await one(ctx.sql.query('select 1 from credit_slip where stock_day_id = $1 and pump_shift_id = $2 and replaced_by_id is null and cancelled_at is null', [day.id, shiftId])))) {
+    throw new RuleError('Fuel was given on credit in this shift. Take those slips out first, on the Sales and cash page.', { why: 'Fuel was given on credit in it.' });
   }
   const [{ id }] = await ctx.sql.query<{ id: number }>('insert into shift_mark (pump_shift_id, stock_day_id, why, note, marked_by, marked_at) values ($1, $2, $3, $4, $5, $6) returning id', [shiftId, day.id, why, note, ctx.user.id, ctx.now]);
   await audit(ctx, { action: 'shift marked without readings', subject: 'shift_mark', id, reason: note, summary: `${what}: ${NO_READINGS[why].toLowerCase()}` });

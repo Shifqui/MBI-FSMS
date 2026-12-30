@@ -28,7 +28,7 @@ export async function sales(ctx: Ctx, period: Period, fuelId: number | null): Pr
 }
 
 export type MoneyReport = {
-  from: string; to: string; sales: number; cash: number; card: number;
+  from: string; to: string; sales: number; cash: number; card: number; credit: number;
   /** Over the days that have money on record */
   difference: number | null;
   /** Closed days without any money on record */
@@ -60,7 +60,7 @@ export async function moneyReport(ctx: Ctx, period: Period): Promise<MoneyReport
     operators.set(id, { ...old, shifts: old.shifts + c.handovers.length, short: add([old.short, Math.max(0, -c.difference)]), over: add([old.over, Math.max(0, c.difference)]) });
   }
   return {
-    from: days[0].day.day, to: last.day, sales: add(days.map((d) => d.sales)), cash: add(days.map((d) => d.cash)), card: add(days.map((d) => d.card)),
+    from: days[0].day.day, to: last.day, sales: add(days.map((d) => d.sales)), cash: add(days.map((d) => d.cash)), card: add(days.map((d) => d.card)), credit: add(days.map((d) => d.credit)),
     difference: counted.length ? add(counted.map((d) => d.difference)) : null, without: days.length - counted.length,
     fuels: [...fuels.values()].sort((a, b) => a.fuelId - b.fuelId), operators: [...operators.values()].sort((a, b) => b.short - a.short || a.name.localeCompare(b.name)),
     flagged: days.flatMap((d) => d.checks.filter((c) => c.flagged).map((check) => ({ day: d.day.day, check }))).reverse(),

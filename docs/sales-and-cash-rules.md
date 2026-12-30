@@ -13,10 +13,11 @@ The rules behind the Sales and cash page. The code and the tests use the same nu
 | M4 | The operator types in the cash and the card total. The manager counts the money and confirms it, or enters another count. What the operator typed stays on record. The day can't close before this is done for every shift. | Confirmed |
 | | When the manager enters the money for an operator, it is counted at the same time. A shift that sold nothing needs no money. | Guess |
 | M5 | The difference is cash plus card, minus the sales. Below zero is short, above zero is over. | Confirmed |
+| | Fuel on credit counts next to the cash and the card total (K3). | Guess |
 | M6 | A shift that nobody read is checked together with the next shift of the same pump, because the next readings hold the litres of both. | Guess |
 | M7 | When the money is out by more than Rs 100, the manager writes down why and the owner sees a warning. The owner can change the Rs 100 on the Limits page. | Confirmed |
 | M8 | Fuel sold after the last reading of a shift counts in the sales of the day, but belongs to no operator. | Guess |
 | M9 | The manager corrects a counting mistake until the day is closed. After that the owner has to approve it. | Guess |
 | M10 | The manager and the owner see the sales and the differences. The operator sees only what they handed over. Nothing is taken from anyone's salary. | Confirmed |
 
-Fuel given on credit is not part of this yet, so it would show up as money that is short.
+Fuel on credit has its own rules, K1 to K12, in [`credit-rules.md`](credit-rules.md).

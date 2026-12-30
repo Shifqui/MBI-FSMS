@@ -38,6 +38,8 @@ export const tankInUse = (t: Tank, day: string) => inUse(t, day) && t.startAsOf 
 
 const DAY = 'id, day::text as day, closed_at as "closedAt"';
 export const openDay = (sql: Sql) => one(sql.query<Day>(`select ${DAY} from stock_day where closed_at is null order by day limit 1`));
+/** Usually one. The day after it can take entries too, while it still waits to be closed. */
+export const openDays = (sql: Sql) => sql.query<Day>(`select ${DAY} from stock_day where closed_at is null order by day`);
 /** Closed days, the latest first */
 export const closedDays = (sql: Sql, count: number) => sql.query<Day>(`select ${DAY} from stock_day where closed_at is not null order by day desc limit $1`, [count]);
 export const lastClosedDay = (sql: Sql) => one(closedDays(sql, 1));

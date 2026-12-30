@@ -15,6 +15,7 @@ const PAGES: { href: string; name: string; action: Action; count?: 'deliveries' 
   { href: '/deliveries', name: 'Deliveries', action: 'confirmDelivery', count: 'deliveries' },
   { href: '/closing', name: 'Closing', action: 'closeDay', count: 'differences' },
   { href: '/sales', name: 'Sales and cash', action: 'seeMoney', count: 'money' },
+  { href: '/credit', name: 'Credit customers', action: 'manageCredit' },
   { href: '/setup', name: 'Setup', action: 'setUp' },
   { href: '/limits', name: 'Limits', action: 'changeLimits' },
   { href: '/people', name: 'People', action: 'manageUsers' },

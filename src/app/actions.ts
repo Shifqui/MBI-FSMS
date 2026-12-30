@@ -3,17 +3,20 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { SettingName } from '@/domain/defaults';
-import { difference, litres, money, signedLitres } from '@/domain/numbers';
+import { difference, exactLitres, litres, money, signedLitres } from '@/domain/numbers';
+import { can } from '@/domain/roles';
 import { plainDay } from '@/domain/time';
+import { addCustomer, cancelBill, cancelPayment, changeCustomer, customerChoices, enterPayment, makeBills, setCreditLimit, setCustomerActive, setLetterhead, setOldBalance } from '@/server/accounts';
 import { change, RuleError, type Ctx } from '@/server/context';
 import { getDb } from '@/server/db';
 import { adjustStock, closeDay, decideAdjustment } from '@/server/closing';
-import { askCorrection, decideCorrection, type CorrectionKind } from '@/server/corrections';
+import { askCorrection, askLateSlip, decideCorrection, type CorrectionKind } from '@/server/corrections';
 import { checkStart, saveStart, saveWater, settleDifference } from '@/server/checks';
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
 import { cancelMoney, correctMoney, countMoney, enterMoney, shiftsToHandOver } from '@/server/handovers';
 import { cancelPrice, setPrice } from '@/server/money';
 import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
+import { addSlip, correctSlip, removeSlip } from '@/server/slips';
 import { cancelShift, checkShift, markShift, saveShift, unmarkShift } from '@/server/shift-readings';
 import { setShifts } from '@/server/shifts';
 import { addHoliday, changeSetting, removeHoliday } from '@/server/settings';
@@ -157,6 +160,32 @@ export const correctMoneyAction = async (_: FormState, data: FormData) => act(da
 export const cancelMoneyAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelMoney(c, Number(f.id), f.reason); return 'Taken out. It stays on record, and the money can be entered again.'; });
 export const setPriceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await setPrice(c, f); return `${p.fuel} costs ${money(p.rupees)} from ${plainDay(p.from)}.`; });
 export const cancelPriceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelPrice(c, Number(f.id)); return 'Price taken out.'; });
+
+// Credit customers
+
+export const enterSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const s = await addSlip(c, f), ask = (await customerChoices(c)).find((x) => x.id === s.customerId)?.askFirst;
+  return `Slip ${s.slipNo} saved: ${exactLitres(s.litres)} of ${s.fuel} for ${s.customer}${s.rupees == null ? '' : `, ${money(s.rupees)}`}.${!ask ? '' : can(c.user.role, 'manageCredit') ? ` ${s.customer} has no credit left.` : ` Ask the manager before you give ${s.customer} more.`}`;
+});
+export const lateSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const { waiting, slip } = await askLateSlip(c, f);
+  return waiting ? `Slip ${slip.slipNo} is sent to the owner. It counts when the owner approves it.` : `Slip ${slip.slipNo} of ${slip.customer} is saved for ${plainDay(slip.day)}.`;
+});
+export const correctSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await correctSlip(c, Number(f.id), f); return 'Slip corrected. The first entry stays on record.'; });
+export const removeSlipAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await removeSlip(c, Number(f.id), f.reason); return 'Slip taken out. It stays on record.'; });
+export const addCustomerAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const x = await addCustomer(c, f); return { ok: `${x.name} is in the list.${x.limit == null ? ' The owner sets the credit limit next.' : ''}`, next: `/credit/${x.id}` }; });
+export const changeCustomerAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await changeCustomer(c, Number(f.id), f); return 'Details saved.'; });
+export const creditLimitAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setCreditLimit(c, Number(f.id), f.limit); return 'Credit limit saved.'; });
+export const oldBalanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setOldBalance(c, Number(f.id), f.oldBalance, f.reason); return 'Old balance saved.'; });
+export const customerActiveAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setCustomerActive(c, Number(f.id), f.active === 'yes'); return f.active === 'yes' ? 'This customer can have fuel on credit again.' : 'Credit stopped. What they owe stays on record.'; });
+export const enterPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const p = await enterPayment(c, Number(f.id), f);
+  return `${money(p.rupees)} from ${p.name} is saved. ${p.owed > 0 ? `They still owe ${money(p.owed)}.` : p.owed < 0 ? `They have paid ${money(-p.owed)} ahead.` : 'They owe nothing now.'}`;
+});
+export const cancelPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelPayment(c, Number(f.id), f.reason); return 'Payment taken out. It stays on record.'; });
+export const makeBillsAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { ids } = await makeBills(c, f); return ids.length === 1 ? { ok: `Bill ${ids[0]} is ready to print.`, next: `/credit/bill/${ids[0]}` } : { ok: `${ids.length} bills are ready to print.`, next: '/credit' }; });
+export const cancelBillAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: `Bill ${Number(f.id)} is taken out. Its slips go on the next bill.`, next: `/credit/${await cancelBill(c, Number(f.id), f.reason)}` }));
+export const letterheadAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setLetterhead(c, f); return 'Saved. It is printed at the top of every bill.'; });
 
 // Setup and limits
 

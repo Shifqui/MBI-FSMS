@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { money, reading } from '@/domain/numbers';
 import { addDays, dayOf, longDay, plainDay, shortDay } from '@/domain/time';
+import { customerChoices } from '@/server/accounts';
 import { closedMoney, listPrices, openMoney, type DayMoney } from '@/server/money';
 import { getSettings } from '@/server/settings';
 import { closedDays, listFuels, openDay } from '@/server/station';
@@ -19,6 +20,7 @@ const namesOf = (m: DayMoney) => new Map(m.missing.map((x) => [x.key, x.name]));
 export default async function Sales() {
   const ctx = await pageCtx('seeMoney'), { sql, now } = ctx, day = await openDay(sql), today = dayOf(now), isOwner = ctx.user.role === 'owner', { moneyLimit } = await getSettings(sql);
   const m = day && (await openMoney(sql, day, now)), recent = (await closedMoney(ctx, await closedDays(sql, RECENT_DAYS))).filter((d) => d.fuels.length), withMoney = recent.filter((d) => d.checks.some((c) => c.handovers.length));
+  const customers = (await customerChoices(ctx)).map(({ id, name }) => ({ id, name }));
   const fuels = (await listFuels(sql)).filter((f) => f.active), prices = await listPrices(sql), on = day?.day ?? today, names = m ? namesOf(m) : new Map<string, string>();
   const waiting = m?.checks.filter((c) => c.handovers.some((h) => !h.confirmedAt)) ?? [], counted = m?.checks.filter((c) => c.handovers.length && c.handovers.every((h) => h.confirmedAt)) ?? [];
   const ofFuel = (id: number) => { const mine = prices.filter((p) => p.fuelId === id); return { now: mine.find((p) => p.from <= on), next: mine.filter((p) => p.from > on).reverse(), old: mine.filter((p) => p.from <= on).slice(1) }; };
@@ -29,7 +31,7 @@ export default async function Sales() {
       <Approvals ctx={ctx} />
       {unpriced.length > 0 && <p className="warn"><Warning />There is no price yet for {unpriced.map((f) => f.name).join(' and ')}. Enter it below, so that sales can be worked out in rupees.</p>}
 
-      {waiting.length > 0 && <><h2>Money to count</h2><div className="grid">{waiting.map((c) => <CountCard key={c.keys.join()} check={c} names={names} limit={moneyLimit} />)}</div></>}
+      {waiting.length > 0 && <><h2>Money to count</h2><div className="grid">{waiting.map((c) => <CountCard key={c.keys.join()} check={c} names={names} limit={moneyLimit} customers={customers} />)}</div></>}
 
       {m && <section className="card">
         <h2>{plainDay(m.day.day)} so far</h2>
@@ -41,13 +43,13 @@ export default async function Sales() {
           <Facts wide items={[
             ...m.fuels.map((f) => [`${f.fuel}, ${reading(f.litres)} L${f.price == null ? '' : ` at ${money(f.price)}`}`, f.rupees == null ? 'No price' : money(f.rupees)] as [string, string]),
             ...(m.sales == null ? [] : [[<b key="s">Sales, from the pump meters</b>, money(m.sales)] as [React.ReactNode, string]]),
-            ['Cash handed over', money(m.cash)], ['Card payments', money(m.card)],
+            ['Cash handed over', money(m.cash)], ['Card payments', money(m.card)], ...(m.credit ? [['Fuel on credit', money(m.credit)] as [string, string]] : []),
           ]} />
           {m.after !== 0 && <p className="quiet">{money(m.after)} of the sales came after the last reading of a shift, so no operator’s money is checked against it yet.</p>}
         </>}
       </section>}
 
-      {counted.length > 0 && <section className="card"><h2>Counted</h2><CountedList checks={counted} names={names} closed={false} isOwner={isOwner} /></section>}
+      {counted.length > 0 && <section className="card"><h2>Counted</h2><CountedList checks={counted} names={names} closed={false} isOwner={isOwner} customers={customers} /></section>}
 
       <section className="card">
         <h2>Fuel prices</h2>
@@ -71,11 +73,11 @@ export default async function Sales() {
 
       <section className="card">
         <h2>Closed days</h2>
-        <Table head={['Day', 'Difference', 'Sales', 'Cash', 'Card']} numeric={[2, 3, 4]} empty="No day has been closed with its money yet." rows={recent.map((d) => ({
-          key: d.day.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(d.day.day)}</span>, d.difference == null ? 'No money recorded' : <Out key="o" v={d.difference} flagged={d.checks.some((c) => c.flagged)} />, d.sales == null ? '' : money(d.sales), money(d.cash), money(d.card)],
+        <Table head={['Day', 'Difference', 'Sales', 'Cash', 'Card', 'On credit']} numeric={[2, 3, 4, 5]} empty="No day has been closed with its money yet." rows={recent.map((d) => ({
+          key: d.day.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(d.day.day)}</span>, d.difference == null ? 'No money recorded' : <Out key="o" v={d.difference} flagged={d.checks.some((c) => c.flagged)} />, d.sales == null ? '' : money(d.sales), money(d.cash), money(d.card), money(d.credit)],
         }))} />
         {withMoney.length > 0 && <div className="folds"><span>Shift by shift:</span>{withMoney.map((d) => (
-          <Fold key={d.day.id} title={plainDay(d.day.day)} look="link"><CountedList checks={d.checks.filter((c) => c.handovers.length)} names={namesOf(d)} closed isOwner={isOwner} />{d.after !== 0 && <p className="quiet">{money(d.after)} was sold after the last reading of a shift, so it belongs to no operator.</p>}</Fold>
+          <Fold key={d.day.id} title={plainDay(d.day.day)} look="link"><CountedList checks={d.checks.filter((c) => c.handovers.length)} names={namesOf(d)} closed isOwner={isOwner} customers={customers} />{d.after !== 0 && <p className="quiet">{money(d.after)} was sold after the last reading of a shift, so it belongs to no operator.</p>}</Fold>
         ))}</div>}
       </section>
     </>
