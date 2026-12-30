@@ -90,3 +90,7 @@ button, input, select { font: inherit; color: inherit; }
 .plot .tip { position: absolute; bottom: calc(100% + 6px); background: var(--ink); color: #fff; border-radius: 8px; padding: 6px 11px; font-size: 14px; white-space: nowrap; pointer-events: none; } .plot .tip b { font-size: 16px; }
 
 @media (max-width: 560px) { .page { padding: 18px 14px 80px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } }
+
+/* A bill, on the screen and on paper */
+.bill .line { align-items: flex-start; } .bill .line > :last-child { text-align: right; }
+@media print { @page { margin: 15mm; } body { background: #fff; font-size: 12pt; } .bar, .nav, .noprint, .notice { display: none !important; } .page { max-width: none; padding: 0; } .bill { border: 0; padding: 0; } .bill .scroll { overflow: visible; } .bill table, .bill .facts { font-size: 11pt; } .bill th, .bill td, .bill .facts > div { padding-top: 4px; padding-bottom: 4px; } .bill tr, .bill .facts > div { break-inside: avoid; } }

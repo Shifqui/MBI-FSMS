@@ -2,7 +2,7 @@ export type Role = 'operator' | 'manager' | 'owner';
 export const ROLES: Role[] = ['operator', 'manager', 'owner'];
 export const ROLE_NAMES: Record<Role, string> = { operator: 'Pump operator', manager: 'Manager', owner: 'Owner' };
 
-// The table "What each role can see and do", P1 to P12, and the money rules in docs/sales-and-cash-rules.md.
+// The table "What each role can see and do", P1 to P12, the money rules in docs/sales-and-cash-rules.md and the credit rules in docs/credit-rules.md.
 const ALLOWED = {
   enterReadings: ['operator', 'manager', 'owner'], // P1
   seeStock: ['manager', 'owner'], // P2
@@ -22,6 +22,9 @@ const ALLOWED = {
   countMoney: ['manager', 'owner'], // M4
   seeMoney: ['manager', 'owner'], // M10
   setPrices: ['manager', 'owner'], // M1
+  enterCredit: ['operator', 'manager', 'owner'], // K2
+  manageCredit: ['manager', 'owner'], // K1, K4, K6 and K8
+  setCreditLimit: ['owner'], // K1 and K10
 } satisfies Record<string, Role[]>;
 
 export type Action = keyof typeof ALLOWED;

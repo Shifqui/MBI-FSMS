@@ -2,6 +2,7 @@ import { difference, money, reading } from '@/domain/numbers';
 import { clock, moment, timeOf } from '@/domain/time';
 import type { Checked, FuelSale, Handover } from '@/server/money';
 import { askCorrectionAction, cancelMoneyAction, correctMoneyAction, countMoneyAction } from '@/app/actions';
+import { SlipList } from './credit';
 import { Field, Form } from './form';
 import { Facts, Fold, Table, Warning } from './parts';
 
@@ -27,14 +28,15 @@ export function openReason(c: Checked, names: Map<string, string>): string | nul
 const typed = (h: Handover) => (h.firstCash !== h.cash || h.firstCard !== h.card ? <span className="quiet">First typed: {money(h.firstCash)} cash, {money(h.firstCard)} card</span> : null);
 
 /** M4: one check with money that the manager still has to count */
-export function CountCard({ check, names, limit }: { check: Checked; names: Map<string, string>; limit: number }) {
+export function CountCard({ check, names, limit, customers }: { check: Checked; names: Map<string, string>; limit: number; customers: { id: number; name: string }[] }) {
   const why = openReason(check, names);
   return (
     <section className="card">
       <div className="head"><h2>{check.handovers.map((h) => h.operator).filter((x, i, all) => all.indexOf(x) === i).join(' and ')}</h2><span className="quiet">{check.name}</span></div>
       <SalesTable sales={check.sales} />
-      <Facts wide items={[['Money handed over', money(check.received)], [<b key="d">Difference</b>, <Out key="o" v={check.difference} flagged={check.flagged} />]]} />
+      <Facts wide items={[['Money handed over', money(check.received)], ...(check.slips.length ? [['Fuel on credit', money(check.credit)] as [string, string]] : []), [<b key="d">Difference</b>, <Out key="o" v={check.difference} flagged={check.flagged} />]]} />
       {why && <p className="quiet">{why}</p>}
+      {check.slips.length > 0 && <div className="rule form"><h3>Credit slips</h3><p>Compare each one with the paper slip before you save your count.</p><SlipList slips={check.slips} customers={customers} closed={false} isOwner={false} /></div>}
       {check.handovers.map((h) => (h.confirmedAt ? <p key={h.id} className="rule">{h.operator}, {h.name}: {money(h.cash)} cash and {money(h.card)} card, counted by {h.confirmedBy}</p> : (
         <div key={h.id} className="rule form">
           <p>{h.operator} handed over <b>{money(h.cash)}</b> in cash and <b>{money(h.card)}</b> on card{check.handovers.length > 1 && ` for ${h.name}`}, at {clock(timeOf(h.enteredAt))}. Count it, and change the amounts if your count is different.</p>
@@ -50,11 +52,11 @@ export function CountCard({ check, names, limit }: { check: Checked; names: Map<
 }
 
 /** Counted money, shift by shift. On a closed day the owner approves a correction (M9). */
-export function CountedList({ checks, names, closed, isOwner }: { checks: Checked[]; names: Map<string, string>; closed: boolean; isOwner: boolean }) {
+export function CountedList({ checks, names, closed, isOwner, customers }: { checks: Checked[]; names: Map<string, string>; closed: boolean; isOwner: boolean; customers: { id: number; name: string }[] }) {
   return (
     <ul className="list">{checks.map((c) => (
       <li key={c.keys.join()}>
-        <div className="line"><span><b>{c.name}</b></span><span>{c.due == null ? '' : `Sales ${money(c.due)}`}</span><span>Money {money(c.received)}</span><b><Out v={c.difference} flagged={c.flagged} /></b></div>
+        <div className="line"><span><b>{c.name}</b></span><span>{c.due == null ? '' : `Sales ${money(c.due)}`}</span><span>Money {money(c.received)}</span>{c.slips.length > 0 && <span>Credit {money(c.credit)}</span>}<b><Out v={c.difference} flagged={c.flagged} /></b></div>
         {openReason(c, names) && <span className="quiet">{openReason(c, names)}</span>}
         {c.handovers.map((h) => (
           <div key={h.id} className="folds">
@@ -69,7 +71,10 @@ export function CountedList({ checks, names, closed, isOwner }: { checks: Checke
             </>}
           </div>
         ))}
-        <Fold title="Show the litres" look="link"><SalesTable sales={c.sales} /></Fold>
+        <div className="folds">
+          <Fold title="Show the litres" look="link"><SalesTable sales={c.sales} /></Fold>
+          {c.slips.length > 0 && <Fold title={`Show ${c.slips.length === 1 ? 'the credit slip' : `${c.slips.length} credit slips`}`} look="link"><SlipList slips={c.slips} customers={customers} closed={closed} isOwner={isOwner} /></Fold>}
+        </div>
       </li>
     ))}</ul>
   );

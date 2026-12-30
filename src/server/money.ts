@@ -1,4 +1,4 @@
-import { settle, type Settlement, type Unit } from '@/domain/money';
+import { keyOf, settle, type Settlement, type Unit } from '@/domain/money';
 import { runMeter } from '@/domain/meters';
 import { money as show, parseNumber, round2 } from '@/domain/numbers';
 import { can } from '@/domain/roles';
@@ -9,7 +9,10 @@ import { nozzleStates } from './readings';
 import { getSettings } from './settings';
 import { turnSales, turnsOf } from './shift-readings';
 import { hours } from './shifts';
+import { billsWithOldPrice, slipsOn, type Slip } from './slips';
 import { listFuels, listTanks, openDay, type Day } from './station';
+
+export { keyOf };
 
 // Prices
 
@@ -42,6 +45,8 @@ export async function setPrice(ctx: Ctx, input: Record<string, unknown>): Promis
   if (old) await ctx.sql.query('update fuel_price set replaced_by_id = id where id = $1', [old.id]);
   const [{ id }] = await ctx.sql.query<{ id: number }>('insert into fuel_price (fuel_id, rupees, from_day, set_by, set_at) values ($1, $2, $3, $4, $5) returning id', [fuel.id, rupees, from, ctx.user.id, ctx.now]);
   if (old) await ctx.sql.query('update fuel_price set replaced_by_id = $2 where id = $1', [old.id, id]);
+  const billed = await billsWithOldPrice(ctx.sql, fuel.id);
+  if (billed.length) throw new RuleError(`${billed.length === 1 ? `Bill ${billed[0]} was` : `Bills ${billed.join(', ')} were`} made with the old price. Take ${billed.length === 1 ? 'it' : 'them'} out first, then change the price and make ${billed.length === 1 ? 'it' : 'them'} again.`);
   const days = await workOutAgain(ctx, from);
   await audit(ctx, {
     action: 'price set', subject: 'fuel_price', id, old: before, new: rupees, approvedBy: days.length ? ctx.user.id : null,
@@ -69,9 +74,6 @@ async function workOutAgain(ctx: Ctx, from: string): Promise<string[]> {
 }
 
 // What each shift sold
-
-/** A shift of a pump, or the whole day of a pump without shifts */
-export const keyOf = (pumpId: number, shiftId: number | null | undefined) => `${pumpId}-${shiftId ?? 0}`;
 
 /** after: sold after the last reading of a shift (M8) */
 type Amount = { dayId: number; pumpId: number; shiftId: number | null; after: boolean; fuelId: number; litres: number; price: number | null; rupees: number | null };
@@ -130,14 +132,14 @@ export type Handover = {
   confirmedBy: string | null; confirmedAt: Date | null; note: string | null;
 };
 export type FuelSale = { fuelId: number; fuel: string; litres: number; price: number | null; rupees: number | null };
-export type Checked = Settlement & { name: string; sales: FuelSale[]; handovers: Handover[]; /** M7: out by more than the limit */ flagged: boolean };
+export type Checked = Settlement & { name: string; sales: FuelSale[]; handovers: Handover[]; slips: Slip[]; /** M7: out by more than the limit */ flagged: boolean };
 export type DayMoney = {
-  day: Day; checks: Checked[]; fuels: FuelSale[]; cash: number; card: number;
+  day: Day; checks: Checked[]; fuels: FuelSale[]; cash: number; card: number; /** K3 */ credit: number;
   /** Null while a price is missing */
   sales: number | null;
   /** M8: sold after the last reading of a shift, in rupees */
   after: number;
-  /** All the money of a closed day next to all its sales. Null for an open day, or when no money was recorded. */
+  /** All the money and the credit of a closed day next to all its sales. Null for an open day, or when no money was recorded. */
   difference: number | null;
   /** Shifts without money yet, and the ones among them that can hand it over now */
   missing: { key: string; name: string }[]; ready: { key: string; name: string }[];
@@ -178,26 +180,28 @@ const addUp = (amounts: Amount[], fuels: Map<number, string>): FuelSale[] => [..
 
 async function build(sql: Sql, days: Day[], amounts: Amount[], live?: { ready: string[]; missed: string[] }): Promise<DayMoney[]> {
   const ids = days.map((d) => d.id), { names, ends } = await shiftNames(sql), handovers = await handoversOf(sql, ids, names), fuels = new Map((await listFuels(sql)).map((f) => [f.id, f.name])), { moneyLimit } = await getSettings(sql);
+  const slips = await slipsOn(sql, ids);
   const unread = await sql.query<{ dayId: number; pumpId: number; shiftId: number }>(
     `select k.stock_day_id as "dayId", s.pump_id as "pumpId", s.id as "shiftId" from shift_mark k join pump_shift s on s.id = k.pump_shift_id where k.why = 'not_read' and k.cancelled_at is null and k.stock_day_id = any($1::int[])`, [ids]);
   return days.map((day) => {
     const mine = amounts.filter((a) => a.dayId === day.id), money = handovers.filter((h) => h.dayId === day.id), inShift = mine.filter((a) => !a.after), byKey = Map.groupBy(inShift, (a) => keyOf(a.pumpId, a.shiftId));
     // A shift whose readings were taken out after its money came in still counts as a shift
+    const given = slips.filter((s) => s.dayId === day.id), onCredit = new Map([...Map.groupBy(given, (s) => s.key)].map(([key, list]) => [key, round2(list.reduce((a, s) => a + (s.rupees ?? 0), 0))]));
     const noReadings = new Set([...unread.filter((u) => u.dayId === day.id).map((u) => keyOf(u.pumpId, u.shiftId)), ...(live?.missed ?? []), ...money.flatMap((h) => h.keys)].filter((k) => !byKey.has(k)));
     const units: Unit[] = [
-      ...[...byKey].map(([key, list]) => ({ key, pumpId: list[0].pumpId, ends: ends(key), due: round2(list.reduce((a, x) => a + (x.rupees ?? 0), 0)), sold: list.some((x) => x.litres !== 0) })),
+      ...[...byKey].map(([key, list]) => ({ key, pumpId: list[0].pumpId, ends: ends(key), due: round2(list.reduce((a, x) => a + (x.rupees ?? 0), 0)), sold: list.some((x) => x.litres !== 0) || onCredit.has(key) })),
       ...[...noReadings].map((key) => ({ key, pumpId: Number(key.split('-')[0]), ends: ends(key), due: null, sold: true })),
     ];
-    const checks = settle(units, money).map((s): Checked => {
+    const checks = settle(units, money, onCredit).map((s): Checked => {
       const sales = addUp(inShift.filter((a) => s.keys.includes(keyOf(a.pumpId, a.shiftId))), fuels), unpriced = sales.some((x) => x.rupees == null);
       const difference = unpriced ? null : s.difference;
-      return { ...s, due: unpriced ? null : s.due, difference, name: names(s.keys), sales, handovers: money.filter((h) => s.paid.includes(h.id)), flagged: difference != null && Math.abs(difference) > moneyLimit };
+      return { ...s, due: unpriced ? null : s.due, difference, name: names(s.keys), sales, handovers: money.filter((h) => s.paid.includes(h.id)), slips: given.filter((x) => s.keys.includes(x.key)), flagged: difference != null && Math.abs(difference) > moneyLimit };
     });
     const total = addUp(mine, fuels), sales = total.some((f) => f.rupees == null) ? null : round2(total.reduce((a, f) => a + f.rupees!, 0)), sum = (key: 'cash' | 'card') => round2(money.reduce((a, h) => a + h[key], 0));
-    const missing = checks.flatMap((c) => c.missing), named = (keys: string[]) => keys.map((key) => ({ key, name: names([key]) })), cash = sum('cash'), card = sum('card');
+    const missing = checks.flatMap((c) => c.missing), named = (keys: string[]) => keys.map((key) => ({ key, name: names([key]) })), cash = sum('cash'), card = sum('card'), credit = round2(given.reduce((a, s) => a + (s.rupees ?? 0), 0));
     return {
-      day, checks, fuels: total, cash, card, sales, after: round2(mine.filter((a) => a.after).reduce((a, x) => a + (x.rupees ?? 0), 0)),
-      difference: day.closedAt && money.length && sales != null ? round2(cash + card - sales) : null,
+      day, checks, fuels: total, cash, card, credit, sales, after: round2(mine.filter((a) => a.after).reduce((a, x) => a + (x.rupees ?? 0), 0)),
+      difference: day.closedAt && money.length && sales != null ? round2(cash + card + credit - sales) : null,
       missing: named(missing), ready: named(missing.filter((k) => live?.ready.includes(k))),
     };
   });

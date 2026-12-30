@@ -1,5 +1,5 @@
 // Every starting value that a person may still want to change, in one place.
-// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md.
+// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md and K rules in docs/credit-rules.md.
 // After the first start these are rows in the database: the owner changes them on the Limits page,
 // and the manager or owner changes fuels, tanks, pumps and shift times on the Setup page.
 
@@ -16,7 +16,8 @@ export type SettingName =
   | 'delivery_lead_days'
   | 'water_limit_cm'
   | 'closed_meter_corrections'
-  | 'money_difference_rupees';
+  | 'money_difference_rupees'
+  | 'bill_due_days';
 
 export type SettingSpec = {
   label: string;
@@ -76,6 +77,10 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   money_difference_rupees: {
     label: 'Money short or over', help: 'When the money of a shift is out by more than this, the manager writes down why and the owner sees a warning.',
     rule: 'M7', status: 'Confirmed', kind: 'number', unit: 'rupees', min: 0, max: 100_000, value: '100',
+  },
+  bill_due_days: {
+    label: 'Days to pay a bill', help: 'A bill of a credit customer is late when it is not paid this many days after it was made. Bills that are already made keep their date.',
+    rule: 'K6', status: 'Proposal', kind: 'whole', unit: 'days', min: 0, max: 120, value: '14',
   },
 };
 

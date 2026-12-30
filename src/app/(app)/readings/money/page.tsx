@@ -2,8 +2,10 @@ import Link from 'next/link';
 import { money } from '@/domain/numbers';
 import { can } from '@/domain/roles';
 import { shortDay } from '@/domain/time';
+import { customerChoices } from '@/server/accounts';
 import { listWorkers, shiftsToHandOver } from '@/server/handovers';
 import { getSettings } from '@/server/settings';
+import { ownSlips } from '@/server/slips';
 import { Checks, Field, Form } from '@/ui/form';
 import { enterMoneyAction } from '../../../actions';
 import { pageCtx } from '../../../session';
@@ -14,6 +16,7 @@ export const metadata = { title: 'Hand over the money' };
 export default async function HandOver() {
   const ctx = await pageCtx('handOverMoney'), days = await shiftsToHandOver(ctx), counts = can(ctx.user.role, 'countMoney');
   const workers = counts ? await listWorkers(ctx.sql) : [], { moneyLimit } = await getSettings(ctx.sql);
+  const onCredit = (await customerChoices(ctx)).length > 0, slips = await ownSlips(ctx);
   return (
     <>
       <div className="head"><h1>{counts ? 'Enter the money of a shift' : 'Hand over the money'}</h1></div>
@@ -24,6 +27,7 @@ export default async function HandOver() {
           <section key={day.id} className="card">
             <h2>{shortDay(day.day)}</h2>
             <p>Count the cash without the change that was given at the start of the shift.</p>
+            {onCredit && !counts && <p>{slips.some((s) => s.dayId === day.id) ? `Credit slips you entered: ${slips.filter((s) => s.dayId === day.id).map((s) => s.slipNo).join(', ')}.` : 'You entered no credit slips.'} <Link href="/readings/credit">Enter a slip that is missing</Link> before you hand over the money.</p>}
             <Form action={enterMoneyAction} hidden={{ dayId: day.id }} submit={counts ? 'Save as counted' : 'Hand over'}>
               <Checks label="This money is from" name="shifts" items={shifts.map((s) => ({ name: `shift-${s.key}`, text: s.name, on: counts ? shifts.length === 1 : s.mine }))} />
               {counts && <Field label="Worked by" name="operatorId" empty="Choose a person" value={by ?? undefined} options={workers.map((w) => ({ value: w.id, text: w.name }))} />}
