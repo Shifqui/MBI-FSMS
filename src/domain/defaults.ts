@@ -113,8 +113,8 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
     rule: 'W6', status: 'Confirmed', kind: 'switch', value: 'off',
   },
   short_from_salary: {
-    label: 'Take money short off the salary', help: 'On: what an operator was short in the month is taken off their salary. Off: the salaries leave it out. A change counts for every month whose salaries are not sent yet.',
-    rule: 'W15', status: 'Open', kind: 'switch', value: 'off',
+    label: 'Take money short off the salary', help: 'On: when an operator is short in a shift by more than the limit for money short or over, all of it is taken off their salary. Off: the salaries leave it out. A change counts for every month whose salaries are not sent yet.',
+    rule: 'W15', status: 'Confirmed', kind: 'switch', value: 'on',
   },
   advance_limit_rupees: {
     label: 'Advance the manager can give alone', help: 'What one person can take in the first days of a month. The owner approves anything above this.',
