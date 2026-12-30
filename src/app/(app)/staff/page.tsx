@@ -9,7 +9,7 @@ import { getSettings } from '@/server/settings';
 import { freeAccounts, lastSentMonth, listStaff, payText, termsIn, worksOn } from '@/server/staff';
 import { Field, Form } from '@/ui/form';
 import { Fold, Table } from '@/ui/parts';
-import { PersonFields, StaffApprovals } from '@/ui/staff';
+import { PAID_OUT, PersonFields, StaffApprovals } from '@/ui/staff';
 import { addAttendanceAction, addPersonAction, enterAdvanceAction, saveAttendanceAction } from '../../actions';
 import { pageCtx } from '../../session';
 
@@ -77,7 +77,7 @@ export default async function Staff({ searchParams }: PageProps<'/staff'>) {
         <Table head={['Name', 'Taken so far', isOwner ? 'The manager can still give' : 'You can still give']} numeric={[1, 2]} empty="The owner has not set anyone’s pay yet." rows={rooms.map((r) => ({ key: r.staffId, cells: [<Link key="n" href={`/staff/${r.staffId}`}>{r.name}</Link>, r.taken ? money(r.taken) : '0', money(r.alone)] }))} />
         <Fold title="Enter an advance"><Form key={rooms.map((r) => r.taken).join()} action={enterAdvanceAction} submit="Save advance"><div className="fields">
           <Field label="Name" name="staffId" empty="Choose a person" options={people.filter((p) => worksOn(p, today)).map((p) => ({ value: p.id, text: p.name }))} />
-          <Field label="Amount, Rs" name="rupees" numeric /><Field label="Given on" name="givenOn" type="date" value={today} max={today} /><Field label="Note" name="note" />
+          <Field label="Amount, Rs" name="rupees" numeric /><Field label="Given on" name="givenOn" type="date" value={today} max={today} /><Field label="Given by" name="method" value="cash" options={PAID_OUT} /><Field label="Note" name="note" />
         </div></Form></Fold>
       </section>
 

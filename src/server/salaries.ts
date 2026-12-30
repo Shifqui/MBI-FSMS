@@ -15,8 +15,10 @@ const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.
 
 // Advances (W9)
 
-export type Advance = { id: number; staffId: number; name: string; rupees: number; givenOn: string; note: string | null; status: 'waiting' | 'approved' | 'refused'; /** Why the manager can’t give it alone */ why: string | null; enteredBy: string; enteredAt: Date; /** False for one that needed no approval, or was not decided yet */ decided: boolean };
-const ADVANCE = `select a.id, a.staff_id as "staffId", s.name, a.rupees::float8 as rupees, a.given_on::text as "givenOn", a.note, a.status, a.why, u.name as "enteredBy", a.entered_at as "enteredAt", a.decided_by is not null as decided
+export type Advance = { id: number; staffId: number; name: string; rupees: number; givenOn: string; note: string | null; status: 'waiting' | 'approved' | 'refused'; /** Why the manager can’t give it alone */ why: string | null; enteredBy: string; enteredAt: Date; /** False for one that needed no approval, or was not decided yet */ decided: boolean; method: AdvanceMethod };
+/** E7: in cash, it comes out of the cash in hand */
+type AdvanceMethod = Exclude<keyof typeof PAY_METHODS, 'card'>;
+const ADVANCE = `select a.id, a.staff_id as "staffId", s.name, a.rupees::float8 as rupees, a.given_on::text as "givenOn", a.note, a.status, a.why, u.name as "enteredBy", a.entered_at as "enteredAt", a.decided_by is not null as decided, a.method
   from salary_advance a join staff s on s.id = a.staff_id join app_user u on u.id = a.entered_by where a.cancelled_at is null`;
 
 export async function waitingAdvances(ctx: Ctx): Promise<Advance[]> { need(ctx, 'manageStaff'); return ctx.sql.query<Advance>(`${ADVANCE} and a.status = 'waiting' order by a.id`); }
@@ -51,16 +53,17 @@ export async function advanceRooms(ctx: Ctx, day: string): Promise<Room[]> {
 /** W9: the manager gives an advance within the limits. Anything above them waits for the owner. What the owner enters is approved. */
 export async function enterAdvance(ctx: Ctx, input: Record<string, unknown>): Promise<{ name: string; rupees: number; why: string | null }> {
   need(ctx, 'manageStaff');
-  const p = await needPerson(ctx.sql, Number(input.staffId) || 0), errors: Record<string, string> = {}, rupees = parseNumber(input.rupees), givenOn = String(input.givenOn ?? ''), note = String(input.note ?? '').trim().slice(0, 200) || null, isOwner = can(ctx.user.role, 'approve');
+  const p = await needPerson(ctx.sql, Number(input.staffId) || 0), errors: Record<string, string> = {}, rupees = parseNumber(input.rupees), givenOn = String(input.givenOn ?? ''), note = String(input.note ?? '').trim().slice(0, 200) || null, isOwner = can(ctx.user.role, 'approve'), method = String(input.method ?? 'cash') as AdvanceMethod;
   if (!rupees) errors.rupees = 'Enter the amount.';
+  if (!['cash', 'cheque', 'bank'].includes(method)) errors.method = 'Choose how it was given.';
   if (!isDay(givenOn)) errors.givenOn = 'Choose a date.'; else if (givenOn > dayOf(ctx.now)) errors.givenOn = 'This date is in the future.'; else if (!worksOn(p, givenOn)) errors.givenOn = `${p.name} does not work here on this day.`;
   if (Object.keys(errors).length) throw new RuleError('Check the advance.', errors);
   const room = isOwner ? null : (await advanceRooms(ctx, givenOn)).find((r) => r.staffId === p.id), { advanceLimit } = await getSettings(ctx.sql);
   const why = isOwner || (room && rupees! <= room.alone) ? null : !room ? 'The pay is not set yet.' : rupees! > room.salaryLeft ? `${room.salaryLeft ? `Only ${money(room.salaryLeft)}` : 'Nothing'} is left of the salary for ${monthName(monthOf(givenOn))}, so this is paid out of a later one.`
     : `This is more than ${money(advanceLimit.rupees)} in the first ${advanceLimit.days} days of the month.`;
-  const [{ id }] = await ctx.sql.query<{ id: number }>('insert into salary_advance (staff_id, rupees, given_on, note, status, why, entered_by, entered_at, decided_by, decided_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id',
-    [p.id, rupees, givenOn, note, why ? 'waiting' : 'approved', why, ctx.user.id, ctx.now, isOwner ? ctx.user.id : null, isOwner ? ctx.now : null]);
-  await audit(ctx, { action: why ? 'salary advance sent to the owner' : 'salary advance entered', subject: 'salary_advance', id, new: rupees, reason: note, approvedBy: isOwner ? ctx.user.id : null, summary: `${p.name}, ${plainDay(givenOn)}: ${money(rupees!)}${why ? `. ${why}` : ''}` });
+  const [{ id }] = await ctx.sql.query<{ id: number }>('insert into salary_advance (staff_id, rupees, given_on, note, status, why, entered_by, entered_at, decided_by, decided_at, method) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id',
+    [p.id, rupees, givenOn, note, why ? 'waiting' : 'approved', why, ctx.user.id, ctx.now, isOwner ? ctx.user.id : null, isOwner ? ctx.now : null, method]);
+  await audit(ctx, { action: why ? 'salary advance sent to the owner' : 'salary advance entered', subject: 'salary_advance', id, new: rupees, reason: note, approvedBy: isOwner ? ctx.user.id : null, summary: `${p.name}, ${plainDay(givenOn)}: ${money(rupees!)}, ${PAY_METHODS[method].toLowerCase()}${why ? `. ${why}` : ''}` });
   return { name: p.name, rupees: rupees!, why };
 }
 

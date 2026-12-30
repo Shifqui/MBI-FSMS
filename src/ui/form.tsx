@@ -71,10 +71,10 @@ export function Form({ action, hidden = {}, submit, look = 'primary', other, cla
 
 type FieldProps = {
   label: string; name: string; type?: string; value?: string | number; hint?: string; numeric?: boolean; autoComplete?: string; big?: boolean;
-  options?: { value: string | number; text: string }[]; empty?: string; onChange?: (value: string) => void; max?: string; error?: string;
+  options?: { value: string | number; text: string }[]; empty?: string; onChange?: (value: string) => void; max?: string; error?: string; /** More than one line */ rows?: number;
 };
 
-export function Field({ label, name, type = 'text', value, hint, numeric, autoComplete = 'off', big, options, empty, onChange, max, error: given }: FieldProps) {
+export function Field({ label, name, type = 'text', value, hint, numeric, autoComplete = 'off', big, options, empty, onChange, max, error: given, rows }: FieldProps) {
   const id = useId(), error = useContext(Errors)[name] ?? given;
   const shared = { id, name, defaultValue: value ?? '', 'aria-invalid': !!error, 'aria-describedby': error || hint ? `${id}-note` : undefined, onChange: onChange && ((e: { target: { value: string } }) => onChange(e.target.value)) };
   return (
@@ -82,7 +82,7 @@ export function Field({ label, name, type = 'text', value, hint, numeric, autoCo
       <label htmlFor={id}>{label}</label>
       {options
         ? <select {...shared}>{empty && <option value="">{empty}</option>}{options.map((o) => <option key={o.value} value={o.value}>{o.text}</option>)}</select>
-        : <input {...shared} type={type} max={max} inputMode={numeric ? 'decimal' : undefined} autoComplete={autoComplete} className={big ? 'big' : undefined} />}
+        : rows ? <textarea {...shared} rows={rows} /> : <input {...shared} type={type} max={max} inputMode={numeric ? 'decimal' : undefined} autoComplete={autoComplete} className={big ? 'big' : undefined} />}
       {(error || hint) && <span id={`${id}-note`} className={error ? 'error' : 'hint'}>{error || hint}</span>}
     </div>
   );

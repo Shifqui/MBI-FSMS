@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { PAY_METHODS } from '@/domain/credit';
 import { count, money } from '@/domain/numbers';
 import { PAY_KINDS, PAY_UNITS, type Work } from '@/domain/pay';
 import { can, type Role } from '@/domain/roles';
@@ -9,6 +10,9 @@ import { accountName, type Person, type Terms } from '@/server/staff';
 import { decideAdvanceAction } from '@/app/actions';
 import { Field, Form } from './form';
 import { Table } from './parts';
+
+/** The ways in which the station pays its staff */
+export const PAID_OUT = Object.entries(PAY_METHODS).filter(([m]) => m !== 'card').map(([value, text]) => ({ value, text }));
 
 const REFUSE = { name: 'decision', submitValue: 'approve', value: 'refuse', text: 'Refuse' };
 

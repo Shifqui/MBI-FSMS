@@ -1,5 +1,6 @@
 // Every starting value that a person may still want to change, in one place.
-// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md, K rules in docs/credit-rules.md and W rules in docs/staff-rules.md.
+// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md, K rules in docs/credit-rules.md, W rules in docs/staff-rules.md and E rules in docs/expenses-and-bank-rules.md.
+// The types of expenses a station starts with are in db/migrations/009_expenses.sql. The rest are added on the Expenses page.
 // After the first start these are rows in the database: the owner changes them on the Limits page,
 // and the manager or owner changes fuels, tanks, pumps and shift times on the Setup page.
 
@@ -26,7 +27,12 @@ export type SettingName =
   | 'day_allowance_in_salary'
   | 'short_from_salary'
   | 'advance_limit_rupees'
-  | 'advance_limit_days';
+  | 'advance_limit_days'
+  | 'expense_day_limit'
+  | 'cash_expense_limit'
+  | 'cash_bank_days'
+  | 'cash_keep_rupees'
+  | 'card_money_days';
 
 export type SettingSpec = {
   label: string;
@@ -123,6 +129,27 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   advance_limit_days: {
     label: 'Days this limit counts', help: 'With 20, it counts from the 1st to the 20th of each month. After that, a person can take up to the salary of the month.',
     rule: 'W9', status: 'Confirmed', kind: 'whole', unit: 'days', min: 0, max: 31, value: '20',
+  },
+  expense_day_limit: {
+    label: 'Expenses of one day', help: 'The owner sees every day with more than this. Nothing has to be approved.',
+    rule: 'E3', status: 'Confirmed', kind: 'number', unit: 'rupees', min: 0, max: 10_000_000, value: '5000',
+  },
+  // Section 10(2A) of the Inland Revenue Act, read on 30 December 2026: ft.lk/columns/Rs-500-000-payment-rule-When-cash-can-cost-you-more-in-tax/4-800991
+  cash_expense_limit: {
+    label: 'Expense in cash', help: 'From this amount on, to one person on one day or for one bill, the tax office does not accept a cost that was paid in cash. Only the owner can enter one.',
+    rule: 'E4', status: 'Law', kind: 'number', unit: 'rupees', min: 1, max: 100_000_000, value: '500000',
+  },
+  cash_bank_days: {
+    label: 'Days to take cash to the bank', help: 'With 1, the cash of a day has to be at the bank by the end of the next day. After that, the manager and the owner see a warning.',
+    rule: 'E9', status: 'Confirmed', kind: 'whole', unit: 'days', min: 0, max: 14, value: '1',
+  },
+  cash_keep_rupees: {
+    label: 'Cash that can stay at the station', help: 'For small expenses. There is no warning about old cash up to this amount.',
+    rule: 'E9', status: 'Open', kind: 'number', unit: 'rupees', min: 0, max: 10_000_000, value: '5000',
+  },
+  card_money_days: {
+    label: 'Days for card money to reach the bank', help: 'Saturdays, Sundays and holidays do not count. After that, the manager and the owner see a warning.',
+    rule: 'E10', status: 'Confirmed', kind: 'whole', unit: 'days', min: 0, max: 30, value: '3',
   },
 };
 

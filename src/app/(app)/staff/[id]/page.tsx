@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { PAY_METHODS } from '@/domain/credit';
 import { money } from '@/domain/numbers';
 import { STATUS_NAMES } from '@/domain/pay';
 import { can } from '@/domain/roles';
@@ -8,7 +9,7 @@ import { advanceLeft, advancesOf, managerCanUndo, salariesOf } from '@/server/sa
 import { findPerson, freeAccounts, payMonths, payText, termsOf } from '@/server/staff';
 import { Field, Form } from '@/ui/form';
 import { Facts, Fold, Table } from '@/ui/parts';
-import { PayFields, PersonFields, SlipTable, workText } from '@/ui/staff';
+import { PAID_OUT, PayFields, PersonFields, SlipTable, workText } from '@/ui/staff';
 import { cancelAdvanceAction, changePersonAction, enterAdvanceAction, lastDayAction, setPayAction } from '../../../actions';
 import { pageCtx } from '../../../session';
 
@@ -49,13 +50,13 @@ export default async function PersonPage({ params }: PageProps<'/staff/[id]'>) {
         {left > 0 && <p><b>{money(left)}</b> is still to be taken off the next salary.</p>}
         {advances.length > 0 && <ul className="list">{advances.map((a) => (
           <li key={a.id}>
-            <div className="line"><span><b>{longDay(a.givenOn)}</b>{a.note && `, ${a.note}`}<br /><span className="quiet">Entered by {a.enteredBy}</span></span><span>{STATES[a.status]}</span><b>{money(a.rupees)}</b></div>
+            <div className="line"><span><b>{longDay(a.givenOn)}</b>{a.note && `, ${a.note}`}<br /><span className="quiet">Entered by {a.enteredBy}</span></span><span>{STATES[a.status]}, {PAY_METHODS[a.method].toLowerCase()}</span><b>{money(a.rupees)}</b></div>
             {(managerCanUndo(a, ctx.now) || (a.status === 'approved' && isOwner)) && (a.status === 'waiting' || left >= a.rupees) && <Fold title="Take it out" look="link"><Form action={cancelAdvanceAction} hidden={{ id: a.id }} submit="Take it out" look="danger"><p>For an advance that was entered wrong, or was never given. It stays on record.</p><Field label="What went wrong" name="reason" /></Form></Fold>}
           </li>
         ))}</ul>}
         <Fold title="Enter an advance"><Form action={enterAdvanceAction} hidden={{ staffId: p.id }} submit="Save advance">
           <p>It is taken off the next salary.{!isOwner && ' If it is more than you can give alone, it goes to the owner first.'}</p>
-          <div className="fields"><Field label="Amount, Rs" name="rupees" numeric /><Field label="Given on" name="givenOn" type="date" value={today} max={today} /><Field label="Note" name="note" /></div>
+          <div className="fields"><Field label="Amount, Rs" name="rupees" numeric /><Field label="Given on" name="givenOn" type="date" value={today} max={today} /><Field label="Given by" name="method" value="cash" options={PAID_OUT} /><Field label="Note" name="note" /></div>
         </Form></Fold>
       </section>
 

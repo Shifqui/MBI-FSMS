@@ -5,13 +5,17 @@ import { migrate, openFromEnv } from '@/server/db';
 import { change, type User } from '@/server/context';
 import { addUser, createFirstOwner, hasStation } from '@/server/users';
 import { listTanks, openDay, startStation } from '@/server/station';
+import { addBank, listBanks } from '@/server/banks';
+import { cardsNow, cashNow, enterCardReceipt, enterCount, enterMove, markCountsSeen, paySupplier } from '@/server/cash';
 import { saveStart, saveWater } from '@/server/checks';
 import { saveShift } from '@/server/shift-readings';
 import { closeDay } from '@/server/closing';
 import { confirmDelivery, enterDelivery } from '@/server/deliveries';
 import { accounts, addCustomer, enterPayment, makeDueBills, setLetterhead } from '@/server/accounts';
 import { enterLateSlip } from '@/server/corrections';
+import { addTypes, changeType, enterExpense, enterRefreshments, listTypes, markExpensesSeen, refreshmentsToEnter } from '@/server/expenses';
 import { countMoney, enterMoney } from '@/server/handovers';
+import { addLender, enterLoanMove } from '@/server/loans';
 import { keyOf, openMoney, setPrice } from '@/server/money';
 import { markShortagesSeen } from '@/server/reports';
 import { addAttendance, saveAttendance, savePlan } from '@/server/roster';
@@ -20,6 +24,7 @@ import { dayShifts, shiftsFrom } from '@/server/shifts';
 import { addSlip, paySameDay } from '@/server/slips';
 import { addPerson, setPay } from '@/server/staff';
 import { openAlerts, tankLevels } from '@/server/stock';
+import { bankDaysSince } from '@/domain/cash';
 import { safeFill } from '@/domain/lowstock';
 import { addDays, addMonths, at, dayOf, daysBetween, mondayOf, monthOf } from '@/domain/time';
 
@@ -117,6 +122,39 @@ const DRIVERS = ['Sample Driver', 'Second Driver', 'Third Driver'];
 const FORGOTTEN = 25;
 let slipNo = 501;
 
+// Banks, types of expenses, the cash to start with, and two people who lend money. All of it is invented.
+await as(manager, (c) => addBank(c, { name: 'Sample Bank' }));
+await as(manager, (c) => addBank(c, { name: 'Second Bank', cardsOnly: 'on' }));
+const [bank, cardBank] = (await listBanks(db)).map((b) => b.id);
+await as(manager, (c) => addTypes(c, { names: 'Unloading fuel\nGifts and donations' }));
+const types = Object.fromEntries((await listTypes(db)).map((t) => [t.name, t.id]));
+await as(owner, (c) => changeType(c, types['Unloading fuel'], { name: 'Unloading fuel', limit: 500, per: 'expense', active: 'on' }));
+await as(manager, (c) => enterCount(c, { day: asOf, rupees: 3500 }));
+const lenders = [await as(manager, (c) => addLender(c, { name: 'Sample Lender', phone: '000 000 0001', oldBalance: 300000 })), await as(manager, (c) => addLender(c, { name: 'Second Lender', phone: '', oldBalance: '' }))].map((l) => l.id);
+type Loan = [day: number, lender: number, kind: string, rupees: number, method: 'bank' | 'cash', due?: number];
+const LOANS: Loan[] = [[3, 0, 'borrowed', 500000, 'bank', 60], [9, 1, 'borrowed', 200000, 'cash', DAYS - 2], [15, 0, 'repaid', 350000, 'bank'], [20, 1, 'repaid', 50000, 'cash']];
+const SPENT: [day: number, type: string, rupees: number, more: Record<string, unknown>][] = [
+  [2, 'Stationery', 1450, { note: 'Receipt books' }], [4, 'Cleaning', 1800, {}], [6, 'Water', 3260, { method: 'bank', bankId: bank, billNo: 'W-0110' }], [8, 'Phone and internet', 4890, { method: 'bank', bankId: bank, billNo: 'P-2204' }], [11, 'Cleaning', 1800, {}],
+  [12, 'Electricity', 38600, { method: 'bank', bankId: bank, billNo: 'E-5531', reference: 'T-20418' }], [14, 'Gifts and donations', 1000, {}], [18, 'Cleaning', 1800, {}], [19, 'Transport', 2400, { paidTo: 'Sample Taxi Service' }], [22, 'Bank charges', 750, { method: 'bank', bankId: bank }],
+  [25, 'Cleaning', 1800, {}], [26, 'Repairs and maintenance', 14500, { paidTo: 'Sample Pump Repairs', billNo: '0087', note: 'New hose for Pump 2' }], [27, 'Stationery', 900, {}],
+];
+/** The morning: cash and card money at the bank */
+async function bankDay(day: string) {
+  const { inHand } = (await cashNow({ sql: db, user: manager, now }))!, rupees = Math.floor((inHand - 2000) / 1000) * 1000;
+  if (rupees > 0) await as(manager, (c) => enterMove(c, { kind: 'deposit', day, rupees, bankId: bank, way: weekday(day) === 0 ? 'counter' : 'machine', reference: `S-${4400 + count(day)}` }));
+  const came = (await cardsNow({ sql: db, user: manager, now }))!.days.filter((x) => bankDaysSince(x.day, day, new Set()) >= 2).reduce((a, x) => a + x.rupees, 0), charge = Math.round(came * 0.015);
+  if (came) await as(manager, (c) => enterCardReceipt(c, { day, rupees: came - charge, charge, bankId: cardBank }));
+}
+/** The evening: what was spent and borrowed */
+async function moneyDay(day: string, d: number) {
+  for (const [n, type, rupees, more] of SPENT) if (n === d) await as(manager, (c) => enterExpense(c, { typeId: types[type], rupees, day, method: 'cash', ...more }));
+  for (const [n, lender, kind, rupees, method, due] of LOANS) if (n === d) await as(manager, (c) => enterLoanMove(c, lenders[lender], { kind, day, rupees, method, bankId: bank, dueOn: due ? addDays(asOf, due) : '' }));
+  if (d === 16) await as(manager, (c) => enterMove(c, { kind: 'owner_out', day, rupees: 25000 }));
+  // The refreshment money of the last day is still to be ticked off
+  const [first] = d < DAYS ? await refreshmentsToEnter({ sql: db, user: manager, now }) : [];
+  if (first) await as(manager, (c) => enterRefreshments(c, { [`day-${first.day}`]: 'on' }));
+}
+
 // Each nozzle sells a share of its tank's day, evenly over the shifts of its pump
 const pumpOf: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 3 }, nozzlesOf: Record<number, [number, number][]> = { 1: [[1, 0.35], [3, 0.65]], 2: [[2, 0.35], [4, 0.65]] };
 const costs: Record<number, number> = { 1: 400, 2: 380 }, due: Record<number, string> = {};
@@ -145,6 +183,7 @@ for (let d = 1; d <= DAYS; d++) {
           ...Object.fromEntries(nozzles.map(([n]) => [`nozzle-${n}`, meterAt(n, minute)])),
         }));
         await as(manager, (c) => confirmDelivery(c, id, costs[tank.id]));
+        await as(manager, (c) => enterExpense(c, { typeId: types['Unloading fuel'], rupees: 400, day, method: 'cash' }));
       } });
       delete due[tank.id];
       break;
@@ -182,12 +221,17 @@ for (let d = 1; d <= DAYS; d++) {
       await as(manager, (c) => countMoney(c, id, { cash, card, note: forgot ? 'Counted twice. A credit slip may be missing.' : large ? 'Counted twice. The operator thinks a customer drove off.' : '' }));
     } });
   }
+  events.push({ minute: 10 * 60, run: () => bankDay(day) });
   for (const e of events.sort((a, b) => a.minute - b.minute)) { now = at(day, clockTime(e.minute)); await e.run(); }
   for (const n of Object.keys(meters).map(Number)) meters[n] = meterAt(n, 24 * 60);
   await staffDay(day);
+  now = at(day, '21:55');
+  await moneyDay(day, d);
   now = at(day, '22:05');
   await as(manager, (c) => saveWater(c, { 'water-1': round1(random()), 'water-2': round1(random()) }));
   await as(manager, async (c) => closeDay(c, (await openDay(c.sql))!.id));
+  // The manager counts the cash every Sunday. Once it is out by more than the limit.
+  if (sunday(day)) await as(manager, async (c) => enterCount(c, { day, rupees: (await cashNow(c))!.inHand - (d > DAYS - 7 ? 370 : 20), note: d > DAYS - 7 ? 'Counted twice. Nothing was found.' : '' }));
   // Each customer gets a bill when their days are over, and pays it 5 days later. The Rice Mill does not.
   const list = await accounts({ sql: db, user: manager, now });
   if (list.some((a) => a.billUpTo)) await as(manager, (c) => makeDueBills(c));
@@ -195,9 +239,14 @@ for (let d = 1; d <= DAYS; d++) {
     if (b.left > 0 && daysBetween(dayOf(b.madeAt), day) === 5) await as(manager, (c) => enterPayment(c, a.id, { what: `bill-${b.id}`, rupees: b.left, paidOn: day, ...(a.name === 'Sample Transport' ? { method: 'cheque', reference: '004512' } : { method: 'bank' }) }));
   }
   if (d === DAYS - 2) await as(owner, (c) => markShortagesSeen(c, day));
+  if (d === DAYS - 4) await as(owner, async (c) => { await markExpensesSeen(c, 2 ** 31 - 1); await markCountsSeen(c, 2 ** 31 - 1); });
   if (d === DAYS) await as(manager, (c) => enterLateSlip(c, { place: `${day}_${keyOf(3, first3.id)}_2`, customerId: ids.get('Sample Transport'), vehicle: 'LX-0002', receiver: 'Second Driver', slipNo: String(slipNo++), litres: FORGOTTEN, reason: 'The slip was found in the drawer' }));
   const low = new Set((await openAlerts(db)).map((a) => a.tankId));
-  for (const l of await tankLevels({ sql: db, now })) if (low.has(l.tank.id)) due[l.tank.id] ??= l.check.arrives;
+  for (const l of await tankLevels({ sql: db, now })) if (low.has(l.tank.id) && !due[l.tank.id]) {
+    due[l.tank.id] = l.check.arrives;
+    // Fuel is paid for before it comes
+    await as(manager, (c) => paySupplier(c, { day, rupees: l.tank.orderLitres * costs[l.tank.id], bankId: bank, reference: `F-${700 + d}${l.tank.id}` }));
+  }
 }
 // Today: next week has no plan yet, and one advance waits for the owner
 now = at(today, '00:30');
