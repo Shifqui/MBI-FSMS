@@ -26,3 +26,9 @@ export const signedLitres = (v: number) => (v > 0 ? '+' : '') + minus(v.toLocale
 
 export const rupees = (v: number) =>
   'Rs ' + (v >= 1e6 ? (v / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' million' : v.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+
+/** Rs 1,234 or Rs 1,234.50: for money that is counted, so never shortened */
+export const money = (v: number) => minus(`${v < 0 ? '-' : ''}Rs ${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`);
+
+/** Rs 200 short, Rs 50 over, or No difference */
+export const difference = (v: number) => (v === 0 ? 'No difference' : `${money(Math.abs(v))} ${v < 0 ? 'short' : 'over'}`);

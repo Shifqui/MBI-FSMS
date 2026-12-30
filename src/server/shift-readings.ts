@@ -103,6 +103,9 @@ export async function markShift(ctx: Ctx, shiftId: number, input: Record<string,
   if (!(why in NO_READINGS)) throw new RuleError('Choose what happened.', { why: 'Choose what happened.' });
   if (turn.status === 'read') throw new RuleError('This shift has its readings.');
   if (turn.status === 'marked') throw new RuleError('This shift is already marked.');
+  if (why === 'not_worked' && (await one(ctx.sql.query('select 1 from handover h join handover_shift s on s.handover_id = h.id where h.stock_day_id = $1 and s.pump_shift_id = $2 and h.cancelled_at is null', [day.id, shiftId])))) {
+    throw new RuleError('Money was handed over for this shift. Take that out first, on the Sales and cash page.', { why: 'Money was handed over for it.' });
+  }
   const [{ id }] = await ctx.sql.query<{ id: number }>('insert into shift_mark (pump_shift_id, stock_day_id, why, note, marked_by, marked_at) values ($1, $2, $3, $4, $5, $6) returning id', [shiftId, day.id, why, note, ctx.user.id, ctx.now]);
   await audit(ctx, { action: 'shift marked without readings', subject: 'shift_mark', id, reason: note, summary: `${what}: ${NO_READINGS[why].toLowerCase()}` });
 }
@@ -115,7 +118,7 @@ export async function unmarkShift(ctx: Ctx, shiftId: number) {
 }
 
 export type ShiftSales = {
-  turn: Turn | null; pump: string; name: string;
+  turn: Turn | null; pumpId: number; pump: string; name: string;
   /** By fuel id. Null when there are no readings: what it sold is then part of the next readings. */
   fuels: Record<number, number> | null;
   /** These litres also cover the shifts before it that have no readings */
@@ -125,7 +128,12 @@ export type ShiftSales = {
 /** R13: the litres sold in each shift of a day, and anything sold after the last one */
 export async function shiftSales(ctx: Ctx, turns: Turn[]): Promise<ShiftSales[]> {
   need(ctx, 'seeStock');
-  const fuelOf = new Map((await listTanks(ctx.sql)).map((t) => [t.id, t.fuelId])), result: ShiftSales[] = [];
+  return turnSales(ctx.sql, turns);
+}
+
+/** The same without asking who wants to know. Its litres must not reach an operator's screen. */
+export async function turnSales(sql: Sql, turns: Turn[]): Promise<ShiftSales[]> {
+  const fuelOf = new Map((await listTanks(sql)).map((t) => [t.id, t.fuelId])), result: ShiftSales[] = [];
   const before = new Map<number, number>(), skipped = new Set<number>();
   const since = (states: NozzleState[], end: (s: NozzleState) => number) => {
     const fuels: Record<number, number> = {};
@@ -139,12 +147,12 @@ export async function shiftSales(ctx: Ctx, turns: Turn[]): Promise<ShiftSales[]>
   };
   for (const turn of turns.filter((t) => t.shift)) {
     const read = turn.status === 'read', fuels = read ? since(turn.states, (s) => s.entries.findIndex((e) => e.pumpShiftId === turn.shift!.id)) : null;
-    result.push({ turn, pump: turn.pump, name: hours(turn.shift!), fuels, joined: read && skipped.has(turn.pumpId) });
+    result.push({ turn, pumpId: turn.pumpId, pump: turn.pump, name: hours(turn.shift!), fuels, joined: read && skipped.has(turn.pumpId) });
     if (read) skipped.delete(turn.pumpId); else skipped.add(turn.pumpId);
   }
   for (const turn of new Map(turns.filter((t) => t.shift).map((t) => [t.pumpId, t])).values()) {
     const fuels = since(turn.states, (s) => s.entries.length - 1);
-    if (Object.values(fuels).some((v) => v !== 0)) result.push({ turn: null, pump: turn.pump, name: 'After the last reading of a shift', fuels, joined: skipped.has(turn.pumpId) });
+    if (Object.values(fuels).some((v) => v !== 0)) result.push({ turn: null, pumpId: turn.pumpId, pump: turn.pump, name: 'After the last reading of a shift', fuels, joined: skipped.has(turn.pumpId) });
   }
   return result;
 }

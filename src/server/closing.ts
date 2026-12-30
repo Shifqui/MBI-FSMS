@@ -8,6 +8,7 @@ import { audit, need, one, RuleError, type Ctx } from './context';
 import { getSettings } from './settings';
 import { hours } from './shifts';
 import { dayAfter, listTanks, needOpenDay, tankInUse, type Day } from './station';
+import { moneyBlockers, saveShiftResults } from './money';
 import { nozzleStates } from './readings';
 import { dayBook, openingStock, updateAlerts } from './stock';
 
@@ -69,7 +70,7 @@ export async function closingBlockers(ctx: Ctx, day: Day): Promise<string[]> {
     const run = runMeter(s.opening, s.entries);
     if (s.complete && run.test > run.metered) blockers.push(`${s.nozzle.label} has more test litres than its meter moved.`);
   }
-  return blockers;
+  return [...blockers, ...(await moneyBlockers(ctx, day))];
 }
 
 /** Saves a day's results. When it runs again after a correction, only rows that change are replaced (C1, C6). */
@@ -95,10 +96,10 @@ export async function saveResults(ctx: Ctx, day: Day): Promise<number> {
     const b = await dayBook(ctx.sql, tank.id, day, await openingStock(ctx.sql, tank, day.day), states);
     await put('daily_tank_result', 'tank_id', tank.id, { opening: b.opening, delivered: b.delivered, sold: b.sold, adjusted: b.adjusted, book: b.book });
   }
-  return changed;
+  return changed + (await saveShiftResults(ctx, day));
 }
 
-/** R1, R14 and P9. The next day opens from this one's book stock (S2). */
+/** R1, R14, M4 and P9. The next day opens from this one's book stock (S2). */
 export async function closeDay(ctx: Ctx, dayId: number) {
   need(ctx, 'closeDay');
   const day = await needOpenDay(ctx.sql);

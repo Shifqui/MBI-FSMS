@@ -6,6 +6,8 @@ import { at } from '@/domain/time';
 import { saveClosing } from '@/server/readings';
 import { closeDay } from '@/server/closing';
 import { openDay } from '@/server/station';
+import { enterMoney } from '@/server/handovers';
+import { openMoney, setPrice } from '@/server/money';
 
 export type World = {
   db: Db; owner: User; manager: User; operator: User; now: Date;
@@ -39,8 +41,12 @@ export async function newStation(day = '2026-12-01', time = '09:00'): Promise<Wo
 export const START = { 'nozzle-1': '1000', 'nozzle-2': '2000', 'nozzle-3': '3000', 'nozzle-4': '4000' };
 
 /** Starting figures at the close of 30 November, so 1 December is the first stock day */
-export const start = (w: World, petrol = '5000', diesel = '5000', asOf = '2026-11-30') =>
-  w.as(w.manager, (c) => startStation(c, { asOf, values: { 'tank-1': petrol, 'tank-2': diesel, ...START } }));
+export const start = async (w: World, petrol = '5000', diesel = '5000', asOf = '2026-11-30') => {
+  await w.as(w.manager, (c) => startStation(c, { asOf, values: { 'tank-1': petrol, 'tank-2': diesel, ...START } }));
+  for (const [fuelId, rupees] of Object.entries(PRICES)) await w.as(w.manager, (c) => setPrice(c, { fuelId, rupees, from: '2026-12-01' }));
+};
+/** Rupees for a litre of petrol (1) and diesel (2) */
+export const PRICES = { 1: '400', 2: '300' };
 
 /** For rules that have nothing to do with shifts: every pump is read once, at the close */
 export const withoutShifts = (w: World) => w.db.query(`update pump_shift set off_from = '0001-01-01'`);
@@ -52,7 +58,18 @@ export async function readAll(w: World, n1: number, n2: number, n3: number, n4: 
   await w.as(who, (c) => saveClosing(c, 3, { 'nozzle-4': n4 }));
 }
 
-export const close = async (w: World, who: User = w.manager) => w.as(who, async (c) => closeDay(c, (await openDay(c.sql))!.id));
+/** The manager enters exactly what every shift of the open day sold, so that the money never stands in the way */
+export const payAll = async (w: World) => {
+  const day = (await openDay(w.db))!;
+  for (let n = 0; n < 10; n++) {
+    const m = await openMoney(w.db, day, w.now), next = m.checks.find((c) => c.missing.some((k) => m.ready.some((r) => r.key === k)));
+    if (!next) return;
+    const keys = next.missing.filter((k) => m.ready.some((r) => r.key === k));
+    await w.as(w.manager, (c) => enterMoney(c, { dayId: day.id, operatorId: w.operator.id, cash: next.due ?? 0, card: 0, note: 'Test', ...Object.fromEntries(keys.map((k) => [`shift-${k}`, 'on'])) }));
+  }
+};
+
+export const close = async (w: World, who: User = w.manager) => { await payAll(w); return w.as(who, async (c) => closeDay(c, (await openDay(c.sql))!.id)); };
 
 export async function refused(run: Promise<unknown>): Promise<RuleError> {
   try { await run; } catch (e) { if (e instanceof RuleError) return e; throw e; }

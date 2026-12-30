@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { SettingName } from '@/domain/defaults';
-import { litres, signedLitres } from '@/domain/numbers';
+import { difference, litres, money, signedLitres } from '@/domain/numbers';
 import { plainDay } from '@/domain/time';
 import { change, RuleError, type Ctx } from '@/server/context';
 import { getDb } from '@/server/db';
@@ -11,6 +11,8 @@ import { adjustStock, closeDay, decideAdjustment } from '@/server/closing';
 import { askCorrection, decideCorrection, type CorrectionKind } from '@/server/corrections';
 import { checkStart, saveStart, saveWater, settleDifference } from '@/server/checks';
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
+import { cancelMoney, correctMoney, countMoney, enterMoney, shiftsToHandOver } from '@/server/handovers';
+import { cancelPrice, setPrice } from '@/server/money';
 import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
 import { cancelShift, checkShift, markShift, saveShift, unmarkShift } from '@/server/shift-readings';
 import { setShifts } from '@/server/shifts';
@@ -91,7 +93,11 @@ export async function checkShiftAction(shiftId: number, day: string, typed: Inpu
   const db = await getDb(), result = await guarded(async () => ({ checks: await checkShift({ sql: db, user, now: new Date() }, Number(shiftId), String(day), typed) }));
   return 'checks' in result ? result : { error: (result as FormState).error };
 }
-export const saveShiftAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await saveShift(c, Number(f.shiftId), f.day, f); return { ok: 'Readings saved.', next: '/readings' }; });
+export const saveShiftAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { 
+  await saveShift(c, Number(f.shiftId), f.day, f);
+  const mine = (await shiftsToHandOver(c)).some((d) => d.shifts.some((s) => s.mine));
+  return { ok: mine ? 'Readings saved. Next, hand over the money.' : 'Readings saved.', next: '/readings' };
+});
 export async function checkStartAction(shiftId: number, day: string, typed: Input): Promise<{ checks?: ReadingCheck[]; error?: string }> {
   const user = await currentUser();
   if (!user) redirect('/login');
@@ -138,6 +144,19 @@ export const askCorrectionAction = async (_: FormState, data: FormData) => act(d
   return waiting ? 'Sent to the owner. Nothing changes until the owner approves it.' : 'Corrected. The figures after it have been worked out again.';
 });
 export const decideCorrectionAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await decideCorrection(c, Number(f.id), f.decision === 'approve'); return f.decision === 'approve' ? 'Correction approved. The figures after it have been worked out again.' : 'Correction refused. Nothing changed.'; });
+
+// Sales and cash
+
+const outcome = (v: number | null) => (v == null ? '' : ` ${difference(v)}.`);
+export const enterMoneyAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const { counted, difference: out } = await enterMoney(c, f);
+  return counted ? { ok: `Money saved as counted.${outcome(out)}`, next: '/sales' } : { ok: 'Money handed over. The manager counts it next.', next: '/readings' };
+});
+export const countMoneyAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { operator, difference: out } = await countMoney(c, Number(f.id), f); return `The money from ${operator} is counted.${outcome(out)}`; });
+export const correctMoneyAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await correctMoney(c, Number(f.id), f); return 'Corrected. The first amounts stay on record.'; });
+export const cancelMoneyAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelMoney(c, Number(f.id), f.reason); return 'Taken out. It stays on record, and the money can be entered again.'; });
+export const setPriceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await setPrice(c, f); return `${p.fuel} costs ${money(p.rupees)} from ${plainDay(p.from)}.`; });
+export const cancelPriceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelPrice(c, Number(f.id)); return 'Price taken out.'; });
 
 // Setup and limits
 

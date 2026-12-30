@@ -1,7 +1,8 @@
 import { round2 } from '@/domain/numbers';
 import { addDays } from '@/domain/time';
 import { need, type Ctx } from './context';
-import { lastClosedDay } from './station';
+import { closedMoney, type Checked, type FuelSale } from './money';
+import { lastClosedDay, type Day } from './station';
 
 export type Period = 'week' | 'month';
 export type SalesDay = { day: string; sold: number };
@@ -23,6 +24,46 @@ export async function sales(ctx: Ctx, period: Period, fuelId: number | null): Pr
     from: days[0] ?? last.day, to: last.day, sold: sum(rows, 'sold'), delivered: sum(rows, 'delivered'),
     days: days.map((day) => ({ day, sold: sum(rows.filter((r) => r.day === day), 'sold') })),
     fuels: [...fuels].map(([id, name]) => ({ id, name, sold: sum(rows.filter((r) => r.id === id), 'sold'), delivered: sum(rows.filter((r) => r.id === id), 'delivered') })),
+  };
+}
+
+export type MoneyReport = {
+  from: string; to: string; sales: number; cash: number; card: number;
+  /** Over the days that have money on record */
+  difference: number | null;
+  /** Closed days without any money on record */
+  without: number;
+  fuels: Omit<FuelSale, 'price'>[];
+  /** M10: what was short and over for each operator. One person on two pumps counts as one shift. Shifts of two people that can only be checked together stand apart. */
+  operators: { id: number; name: string; shifts: number; short: number; over: number }[];
+  flagged: { day: string; check: Checked }[];
+};
+
+/** Sales in rupees next to the money that came in, for the same closed days as the litres above */
+export async function moneyReport(ctx: Ctx, period: Period): Promise<MoneyReport | null> {
+  need(ctx, 'seeMoney');
+  const last = await lastClosedDay(ctx.sql);
+  if (!last) return null;
+  const from = period === 'week' ? addDays(last.day, -6) : `${last.day.slice(0, 7)}-01`;
+  const days = (await closedMoney(ctx, await ctx.sql.query<Day>('select id, day::text as day, closed_at as "closedAt" from stock_day where closed_at is not null and day between $1 and $2 order by day', [from, last.day]))).filter((d) => d.fuels.length);
+  if (!days.length) return null;
+  const add = (list: (number | null)[]) => round2(list.reduce<number>((a, v) => a + (v ?? 0), 0)), counted = days.filter((d) => d.difference != null);
+  const fuels = new Map<number, Omit<FuelSale, 'price'>>(), operators = new Map<number, MoneyReport['operators'][number]>();
+  for (const f of days.flatMap((d) => d.fuels)) {
+    const old = fuels.get(f.fuelId);
+    fuels.set(f.fuelId, { fuelId: f.fuelId, fuel: f.fuel, litres: add([old?.litres ?? 0, f.litres]), rupees: add([old?.rupees ?? 0, f.rupees]) });
+  }
+  for (const c of days.flatMap((d) => d.checks)) {
+    if (c.difference == null || !c.handovers.length) continue;
+    const [first, ...rest] = c.handovers, one = rest.every((h) => h.operatorId === first.operatorId), id = one ? first.operatorId : 0;
+    const old = operators.get(id) ?? { id, name: one ? first.operator : 'Two people together', shifts: 0, short: 0, over: 0 };
+    operators.set(id, { ...old, shifts: old.shifts + c.handovers.length, short: add([old.short, Math.max(0, -c.difference)]), over: add([old.over, Math.max(0, c.difference)]) });
+  }
+  return {
+    from: days[0].day.day, to: last.day, sales: add(days.map((d) => d.sales)), cash: add(days.map((d) => d.cash)), card: add(days.map((d) => d.card)),
+    difference: counted.length ? add(counted.map((d) => d.difference)) : null, without: days.length - counted.length,
+    fuels: [...fuels.values()].sort((a, b) => a.fuelId - b.fuelId), operators: [...operators.values()].sort((a, b) => b.short - a.short || a.name.localeCompare(b.name)),
+    flagged: days.flatMap((d) => d.checks.filter((c) => c.flagged).map((check) => ({ day: d.day.day, check }))).reverse(),
   };
 }
 

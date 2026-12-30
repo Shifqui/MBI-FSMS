@@ -1,5 +1,5 @@
 // Fills an empty database with 4 weeks of made-up days, through the same rules people use.
-// The litres, invoices and prices are invented. The shift times are the real ones (R12). Daily sales follow L8: about 1,800 L of petrol and 1,000 L of diesel.
+// The litres, invoices, prices and money are invented. The shift times are the real ones (R12). Daily sales follow L8: about 1,800 L of petrol and 1,000 L of diesel.
 import { randomBytes } from 'node:crypto';
 import { migrate, openFromEnv } from '@/server/db';
 import { change, type User } from '@/server/context';
@@ -10,6 +10,8 @@ import { saveShift } from '@/server/shift-readings';
 import { dayShifts } from '@/server/shifts';
 import { closeDay } from '@/server/closing';
 import { confirmDelivery, enterDelivery } from '@/server/deliveries';
+import { countMoney, enterMoney } from '@/server/handovers';
+import { keyOf, openMoney, setPrice } from '@/server/money';
 import { openAlerts, tankLevels } from '@/server/stock';
 import { safeFill } from '@/domain/lowstock';
 import { addDays, at, dayOf, daysBetween } from '@/domain/time';
@@ -33,9 +35,14 @@ const password = `demo-${randomBytes(4).toString('hex')}`;
 const owner = await createFirstOwner(db, { name: 'Sample Owner', username: 'owner', password }, now);
 const manager = await as(owner, (c) => addUser(c, { name: 'Sample Manager', username: 'manager', password, role: 'manager' }));
 const operator = await as(owner, (c) => addUser(c, { name: 'Sample Operator', username: 'operator', password, role: 'operator' }));
+const second = await as(owner, (c) => addUser(c, { name: 'Second Operator', username: 'operator2', password, role: 'operator' }));
+const third = await as(owner, (c) => addUser(c, { name: 'Third Operator', username: 'operator3', password, role: 'operator' }));
+// Pump 1 has another operator in the morning and in the evening. One person runs Pumps 2 and 3 in the peak shifts.
+const worker = (s: { pumpId: number; starts: string }) => (s.pumpId !== 1 ? second : s.starts < '12:00' ? operator : third);
 
 const meters: Record<number, number> = { 1: 481220.4, 2: 396518.2, 3: 522087.9, 4: 713440.6 };
 await as(manager, (c) => startStation(c, { asOf, values: { 'tank-1': 6800, 'tank-2': 5200, ...Object.fromEntries(Object.entries(meters).map(([n, v]) => [`nozzle-${n}`, v])) } }));
+for (const [fuelId, rupees, from] of [[1, 424, 1], [2, 390, 1], [1, 414, 15]]) await as(manager, (c) => setPrice(c, { fuelId, rupees, from: addDays(asOf, from) }));
 
 // Each nozzle sells a share of its tank's day, evenly over the shifts of its pump
 const pumpOf: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 3 }, nozzlesOf: Record<number, [number, number][]> = { 1: [[1, 0.35], [3, 0.65]], 2: [[2, 0.35], [4, 0.65]] };
@@ -74,8 +81,20 @@ for (let d = 1; d <= DAYS; d++) {
     // The second shift of Pump 1 starts when the first one ends, so its check comes just after those readings
     const readingsAt = (minute: number) => Object.fromEntries(Object.keys(meters).filter((n) => pumpOf[Number(n)] === s.pumpId).map((n) => [`nozzle-${n}`, meterAt(Number(n), minute)]));
     const start = minutesOf(s.starts), follows = shifts.some((x) => x.pumpId === s.pumpId && x.ends === s.starts), end = minutesOf(s.ends);
-    events.push({ minute: follows ? start + 3 : start - 5, run: () => as(operator, (c) => saveStart(c, s.id, day, readingsAt(start))) });
-    events.push({ minute: follows || !shifts.some((x) => x.pumpId === s.pumpId && x.starts === s.ends) ? end + 5 : end + 1, run: () => as(operator, (c) => saveShift(c, s.id, day, readingsAt(end))) });
+    events.push({ minute: follows ? start + 3 : start - 5, run: () => as(worker(s), (c) => saveStart(c, s.id, day, readingsAt(start))) });
+    events.push({ minute: follows || !shifts.some((x) => x.pumpId === s.pumpId && x.starts === s.ends) ? end + 5 : end + 1, run: () => as(worker(s), (c) => saveShift(c, s.id, day, readingsAt(end))) });
+  }
+  // The money comes in a few minutes after the readings, and the manager counts it. Now and then it is out by more than the limit.
+  for (const s of shifts.filter((x, i) => shifts.findIndex((y) => y.ends === x.ends && worker(y) === worker(x)) === i)) {
+    const keys = shifts.filter((x) => x.ends === s.ends && worker(x) === worker(s)).map((x) => keyOf(x.pumpId, x.id)), who = worker(s);
+    events.push({ minute: minutesOf(s.ends) + 8, run: async () => {
+      const today = (await openDay(db))!, due = (await openMoney(db, today, now)).checks.filter((c) => keys.includes(c.keys[0])).reduce((a, c) => a + c.due!, 0);
+      const large = random() < 0.03, off = large ? -Math.round(150 + random() * 300) : Math.round(random() * 60 - 35), card = Math.round(due * (0.15 + random() * 0.15)), cash = Math.round(due - card + off);
+      await as(who, (c) => enterMoney(c, { dayId: today.id, cash, card, ...Object.fromEntries(keys.map((k) => [`shift-${k}`, 'on'])) }));
+      now = at(day, clockTime(minutesOf(s.ends) + 14));
+      const [{ id }] = await db.query<{ id: number }>('select max(id)::int as id from handover');
+      await as(manager, (c) => countMoney(c, id, { cash, card, note: large ? 'Counted twice. The operator thinks a customer drove off.' : '' }));
+    } });
   }
   for (const e of events.sort((a, b) => a.minute - b.minute)) { now = at(day, clockTime(e.minute)); await e.run(); }
   for (const n of Object.keys(meters).map(Number)) meters[n] = meterAt(n, 24 * 60);

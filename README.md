@@ -1,22 +1,28 @@
 # MBI-FSMS
 
-MBI Fuel Station Management System. This first version keeps the **fuel stock** of one station: what comes in, what goes out through the pumps, and what should be left in each tank.
+MBI Fuel Station Management System. It keeps two things for one station:
 
-It runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
+- **Fuel stock:** what comes in, what goes out through the pumps, and what should be left in each tank.
+- **Sales and cash:** fuel prices, sales in rupees, and the cash and card money of each shift next to what its pumps sold.
+
+Stock runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
 
 ## Who does what
 
 | | Pump operator | Manager | Owner |
 |---|---|---|---|
 | Check the meters before a shift, and enter shift readings, dips and deliveries | Yes | Yes | Yes |
+| Hand over the cash and card total of a shift | Yes | Yes | Yes |
 | See stock, costs and warnings | | Yes | Yes |
+| Count the money, and see sales and what is short or over | | Yes | Yes |
+| Enter fuel prices | | Yes | Yes, also for closed days |
 | Confirm deliveries, correct typing mistakes, check the tanks for water, close the day | | Yes | Yes |
 | Adjust stock | | Up to 10 L alone | Yes |
 | Correct a closed day | | Asks the owner | Approves |
 | Set up tanks, pumps, shift times, fuels and holidays | | Yes | Yes |
 | Change limits and people | | | Yes |
 
-The meters of a pump are read when each of its shifts ends. The last reading of each nozzle is its closing reading, and the manager closes the day once every shift has its readings or is marked as having none.
+The meters of a pump are read when each of its shifts ends. The last reading of each nozzle is its closing reading, and the manager closes the day once every shift has its readings or is marked as having none, and its money is counted. The rules for money are in [`docs/sales-and-cash-rules.md`](docs/sales-and-cash-rules.md).
 
 Every entry, change and approval is kept in an audit trail that nobody can edit.
 
@@ -30,7 +36,7 @@ npm run demo
 npm run dev
 ```
 
-`npm run demo` fills in 4 weeks of made-up days and prints a password for the sample owner, manager and operator. Then open http://localhost:3000.
+`npm run demo` fills in 4 weeks of made-up days and prints a password for the sample owner, manager and three operators (`operator`, `operator2` and `operator3`). Then open http://localhost:3000.
 
 Records are kept in the `.data` folder. To start again, stop the system and delete that folder. To try it with an empty station, leave out `npm run demo`: the first page creates the owner's account.
 
@@ -47,7 +53,7 @@ Records are kept in the `.data` folder. To start again, stop the system and dele
 
 ### The first evening
 
-On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day.
+On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel.
 
 ## Values that may still change
 
@@ -58,8 +64,8 @@ The owner changes the limits on the **Limits** page. Tanks, pumps, shift times, 
 - Dip charts, loss checks and the check of delivered litres. They start once the tanks are calibrated or correct charts are obtained.
 - Losses in rupees and the commission, which need the loss checks.
 - Sinhala and Tamil screens for the pump operators.
-- Text messages, ordering and sales money.
-- Who works which shift, and the sales of each operator.
+- Text messages and ordering.
+- Fuel on credit, staff records and salaries, expenses, other products, and profit. These parts come next, one by one.
 
 ## Checks
 
