@@ -25,13 +25,13 @@ export function Fold({ title, children, look = 'secondary' }: { title: string; c
   return <details className="fold"><summary className={`button ${look}`}>{title}</summary><div className="inset">{children}</div></details>;
 }
 
-export function Table({ head, rows, numeric = [], empty }: { head: string[]; rows: { key: string | number; cells: ReactNode[] }[]; numeric?: number[]; empty?: string }) {
+export function Table({ head, rows, numeric = [], empty }: { head: string[]; rows: { key: string | number; cells: ReactNode[]; total?: boolean }[]; numeric?: number[]; empty?: string }) {
   if (!rows.length) return <p className="quiet">{empty ?? 'Nothing yet.'}</p>;
   const cls = (i: number) => (numeric.includes(i) ? 'num' : undefined);
   return (
     <div className="scroll"><table>
       <thead><tr>{head.map((h, i) => <th key={h || i} scope="col" className={cls(i)}>{h}</th>)}</tr></thead>
-      <tbody>{rows.map((r) => <tr key={r.key}>{r.cells.map((c, i) => <td key={i} className={cls(i)}>{c}</td>)}</tr>)}</tbody>
+      <tbody>{rows.map((r) => <tr key={r.key} className={r.total ? 'total' : undefined}>{r.cells.map((c, i) => <td key={i} className={cls(i)}>{c}</td>)}</tr>)}</tbody>
     </table></div>
   );
 }

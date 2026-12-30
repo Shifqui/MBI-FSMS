@@ -1,5 +1,5 @@
 // Every starting value that a person may still want to change, in one place.
-// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there.
+// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md.
 // After the first start these are rows in the database: the owner changes them on the Limits page,
 // and the manager or owner changes fuels, tanks, pumps and shift times on the Setup page.
 
@@ -15,7 +15,8 @@ export type SettingName =
   | 'off_day_extra_days'
   | 'delivery_lead_days'
   | 'water_limit_cm'
-  | 'closed_meter_corrections';
+  | 'closed_meter_corrections'
+  | 'money_difference_rupees';
 
 export type SettingSpec = {
   label: string;
@@ -71,6 +72,10 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   closed_meter_corrections: {
     label: 'Correct a meter reading after the day is closed', help: 'When this is on, the manager can ask and the owner approves. When it is off, a closed reading is final.',
     rule: 'C11', status: 'Confirmed', kind: 'switch', value: 'on',
+  },
+  money_difference_rupees: {
+    label: 'Money short or over', help: 'When the money of a shift is out by more than this, the manager writes down why and the owner sees a warning.',
+    rule: 'M7', status: 'Confirmed', kind: 'number', unit: 'rupees', min: 0, max: 100_000, value: '100',
   },
 };
 

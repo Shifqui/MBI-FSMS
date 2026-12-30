@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { can } from '@/domain/roles';
-import { litres } from '@/domain/numbers';
+import { litres, money } from '@/domain/numbers';
 import { clock, dayOf, plainDay, shortDay, timeOf } from '@/domain/time';
 import { startTurns } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
+import { ownHandovers, shiftsToHandOver } from '@/server/handovers';
 import { dayDips } from '@/server/readings';
 import { getSettings } from '@/server/settings';
 import { hours } from '@/server/shifts';
@@ -20,6 +21,7 @@ export default async function Readings() {
   const { day, states } = entry, { closingTime } = await getSettings(ctx.sql), dips = await dayDips(ctx.sql, (await needOpenDay(ctx.sql)).id), turns = turnsOf(day, states, ctx.now, closingTime), starts = await startTurns(ctx.sql, day, turns, ctx.now);
   const tanks = (await listTanks(ctx.sql)).filter((t) => tankInUse(t, day.day)), deliveries = (await openDeliveries(ctx)).filter((d) => d.status !== 'cancelled');
   const today = dayOf(ctx.now), settled = turns.filter((t) => t.status === 'read' || t.status === 'marked').length, next = turns.find((t) => t.status === 'open' && t.due), first = starts.find((s) => s.due);
+  const toHandOver = await shiftsToHandOver(ctx), handed = await ownHandovers(ctx), mine = toHandOver.some((d) => d.shifts.some((s) => s.mine));
   const href = (t: Turn) => (t.shift ? `/readings/shift/${t.shift.id}` : `/readings/pump/${t.pumpId}`), when = (t: Turn) => (t.shift ? hours(t.shift) : `Read at ${clock(closingTime)}`);
   return (
     <>
@@ -35,6 +37,7 @@ export default async function Readings() {
           {next ? <Link className="button primary large" href={href(next)}>Enter {next.pump}{next.shift && `, shift to ${clock(next.shift.ends)}`}</Link>
             : first && <Link className="button primary large" href={`/readings/start/${first.turn.shift!.id}`}>Check {first.turn.pump} before the {clock(first.turn.shift!.starts)} shift</Link>}
         </>}
+      {mine && <Link className={next ? 'button secondary large' : 'button primary large'} href="/readings/money">Hand over the money</Link>}
 
       <section className="card">
         <h2>When a shift ends</h2>
@@ -46,6 +49,15 @@ export default async function Readings() {
             : <div key={`${t.pumpId}-${t.shift?.id}`} className="item">{t.status === 'read' || t.status === 'marked' ? <Done /> : <ToDo />}{about}<span className="quiet">{t.status === 'read' ? `Saved ${clock(timeOf(t.read!.at))}` : t.status === 'marked' ? 'No readings' : t.status === 'missed' ? 'Missing. Tell the manager' : ''}</span></div>;
         })}</div>
       </section>
+
+      {(toHandOver.length > 0 || handed.length > 0) && <section className="card">
+        <h2>Money of the shift</h2>
+        <p>After the meters are read, count the cash, add up the card slips and hand both to the manager.</p>
+        <div>
+          {toHandOver.flatMap((d) => d.shifts.map((s) => <Link key={`${d.day.id}-${s.key}`} className="item" href="/readings/money"><ToDo /><span className="grow"><span className="strong">{s.name}</span>{d.day.day !== day.day && <span className="quiet">{shortDay(d.day.day)}</span>}</span><span className="go">Hand over</span></Link>))}
+          {handed.map((h) => <div key={h.id} className="item"><Done /><span className="grow"><span className="strong">{h.name}</span><span className="quiet">{money(h.cash)} cash, {money(h.card)} card</span></span><span className="quiet">{h.counted ? 'Counted' : 'Handed over'}</span></div>)}
+        </div>
+      </section>}
 
       {starts.length > 0 && <section className="card">
         <h2>Before a shift starts</h2>

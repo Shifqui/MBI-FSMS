@@ -79,7 +79,7 @@ describe('shift readings', () => {
     await w.as(w.manager, (c) => markShift(c, 6, { why: 'not_worked' }));
     expect((await refused(read(5, [4100]))).message).toContain('having no readings');
     await w.as(w.manager, (c) => unmarkShift(c, 6));
-    expect(await closingBlockers(manager(), await today())).toEqual(['Shift readings are not in yet for Pump 3, 4:00 PM to 8:30 PM.']);
+    expect(await closingBlockers(manager(), await today())).toEqual(['Shift readings are not in yet for Pump 3, 4:00 PM to 8:30 PM.', 'The money is not in yet for Pump 2, 7:00 AM to 11:00 AM.']);
     await w.as(w.manager, (c) => markShift(c, 6, { why: 'not_worked' }));
     const day = await today();
     await close(w);

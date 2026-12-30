@@ -87,3 +87,15 @@ export function Field({ label, name, type = 'text', value, hint, numeric, autoCo
     </div>
   );
 }
+
+/** A group of tick boxes. Each one sends its own name; an error for the group comes back under the name of the group. */
+export function Checks({ label, name, items }: { label: string; name: string; items: { name: string; text: string; hint?: string; on?: boolean }[] }) {
+  const id = useId(), error = useContext(Errors)[name];
+  return (
+    <fieldset className="checks" aria-describedby={error ? `${id}-note` : undefined}>
+      <legend>{label}</legend>
+      {items.map((x) => <label key={x.name}><input type="checkbox" name={x.name} defaultChecked={x.on} aria-invalid={!!error} /><span>{x.text}{x.hint && <span className="quiet">{x.hint}</span>}</span></label>)}
+      {error && <span id={`${id}-note`} className="error">{error}</span>}
+    </fieldset>
+  );
+}

@@ -1,14 +1,16 @@
 import Link from 'next/link';
 import { lasts } from '@/domain/lowstock';
-import { litres, rupees } from '@/domain/numbers';
+import { difference, litres, money, rupees } from '@/domain/numbers';
 import { dayOf, longDay, plainDay } from '@/domain/time';
 import { countDifferences, latestWater } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
-import { latestCosts, sales, type Period } from '@/server/reports';
+import { openMoney } from '@/server/money';
+import { latestCosts, moneyReport, sales, type Period } from '@/server/reports';
 import { getSettings } from '@/server/settings';
 import { listFuels, openDay } from '@/server/station';
 import { openAlerts, tankLevels } from '@/server/stock';
 import { Approvals } from '@/ui/approvals';
+import { Out } from '@/ui/money';
 import { Code, Facts, Gauge, Low, Table, Warning } from '@/ui/parts';
 import { SalesChart } from '@/ui/sales-chart';
 import { alertLevel, planText, waterText } from '@/ui/tank-card';
@@ -23,6 +25,10 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
   const levels = await tankLevels(ctx), alerts = await openAlerts(ctx.sql), costs = await latestCosts(ctx), sold = await sales(ctx, period, fuelId), waiting = (await openDeliveries(ctx)).filter((d) => d.status === 'waiting');
   const { waterLimit } = await getSettings(ctx.sql), water = await latestWater(ctx.sql), wet = levels.flatMap((t) => { const text = waterText(water.find((x) => x.tankId === t.tank.id), waterLimit); return text ? [{ t, text }] : []; }), different = await countDifferences(ctx.sql);
   const low = levels.filter((t) => alertLevel(t, alerts)), odd = levels.filter((t) => t.odd), behind = day.day < dayOf(ctx.now), valued = levels.every((t) => costs.has(t.tank.id));
+  const report = await moneyReport(ctx, period), last = report?.to, limit = (await getSettings(ctx.sql)).moneyLimit, soFar = await openMoney(ctx.sql, day, ctx.now);
+  // What is counted on the open day, and the last closed one. Older ones stay in the list of closed days on the Sales and cash page.
+  const out = [...soFar.checks.filter((c) => c.flagged && c.handovers.every((h) => h.confirmedAt)).map((check) => ({ day: day.day, check })), ...(report?.flagged.filter((x) => x.day === last) ?? [])];
+  const unpriced = soFar.fuels.filter((f) => f.price == null).map((f) => f.fuel);
   const href = (p: Period, f: number | null) => `/overview?period=${p}${f ? `&fuel=${f}` : ''}`;
   return (
     <>
@@ -30,11 +36,13 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
       <Approvals ctx={ctx} />
       <section className="card">
         <h2>Needs attention</h2>
-        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && <p>Nothing right now.</p>}
+        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && !out.length && !unpriced.length && <p>Nothing right now.</p>}
         <ul className="list">
           {behind && <li><b>{plainDay(day.day)} is not closed yet</b><span>The figures below are only as fresh as the last readings.</span></li>}
           {low.map((t) => <li key={t.tank.id}><div className="title"><Low level={alertLevel(t, alerts)} /><h3>{t.tank.fuel}</h3></div><span>{litres(t.check.usable)} L of usable fuel left, {lasts(t.check.daysLeft)} of sales. {planText(t, alerts)} These are estimates, and the tank may hold less.</span></li>)}
           {odd.map((t) => <li key={`o${t.tank.id}`}><p className="warn"><Warning />The figures for {t.tank.fuel} can’t be right: about {litres(t.now)} L is {t.odd === 'over' ? 'more than the tank may hold' : 'below the dead stock'}.</p></li>)}
+          {unpriced.length > 0 && <li><b>There is no price for {unpriced.join(' and ')}</b><span>Sales can’t be worked out in rupees without it. <Link href="/sales">Open Sales and cash</Link></span></li>}
+          {out.map(({ day: d, check: c }) => <li key={`m${d}${c.keys.join()}`}><div className="title"><Out v={c.difference} flagged /><h3>{c.handovers.map((h) => h.operator).filter((x, i, all) => all.indexOf(x) === i).join(' and ')}</h3></div><span>{plainDay(d)}, {c.name}. {c.handovers.some((h) => h.note) ? c.handovers.flatMap((h) => (h.note ? [h.note.replace(/[.\s]*$/, '.')] : [])).join(' ') : 'No reason written down yet.'} <Link href="/sales">Open Sales and cash</Link></span></li>)}
           {different > 0 && <li><b>{different === 1 ? 'A meter' : `${different} meters`} did not show the last reading when a shift started</b><span>The manager corrects a typing mistake or writes down the cause. <Link href="/closing">Open Closing</Link></span></li>}
           {wet.map(({ t, text }) => <li key={`w${t.tank.id}`}><p className="warn"><Warning />{t.tank.name}, {t.tank.fuel}: {text}</p></li>)}
           {waiting.map((d) => <li key={`d${d.id}`}><b>Delivery of {d.fuel} is waiting</b><span>{litres(d.litres)} L will count in stock when it is confirmed. <Link href="/deliveries">Open Deliveries</Link></span></li>)}
@@ -73,6 +81,20 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
           <Table head={['Fuel', 'Sold, L', 'Delivered, L']} numeric={[1, 2]} rows={sold.fuels.map((f) => ({ key: f.id, cells: [f.name, litres(f.sold), litres(f.delivered)] }))} />
         </section>
         <section className="card"><SalesChart days={sold.days} /></section>
+      </div>}
+
+      <h2>Sales in rupees, all fuels</h2>
+      {!report ? <p className="card">This fills in once a day has been closed with its prices and its money.</p> : <div className="grid">
+        <section className="card">
+          <div><p className="quiet">Sales, {plainDay(report.from)} to {plainDay(report.to)}</p><p className="hero">{money(Math.round(report.sales))}</p></div>
+          <Facts wide items={[...report.fuels.map((f) => [f.fuel, money(f.rupees!)] as [string, string]), ['Cash', money(report.cash)], ['Card payments', money(report.card)], [<b key="d">Money short or over</b>, report.difference == null ? 'Not checked' : difference(report.difference)]]} />
+          {report.without > 0 && report.difference != null && <p className="quiet">{report.without === 1 ? 'One day has' : `${report.without} days have`} no money on record and {report.without === 1 ? 'is' : 'are'} left out of the last line.</p>}
+        </section>
+        <section className="card">
+          <h3>Money short and over, by operator</h3>
+          <Table head={['Operator', 'Shifts', 'Short', 'Over']} numeric={[1, 2, 3]} empty="No money has been counted on these days." rows={report.operators.map((o) => ({ key: o.id, cells: [o.name, o.shifts, o.short ? money(o.short) : '0', o.over ? money(o.over) : '0'] }))} />
+          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. This only shows the differences. Nothing is taken from anyone’s salary.</p>
+        </section>
       </div>}
     </>
   );

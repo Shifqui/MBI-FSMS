@@ -1,4 +1,4 @@
-import { litres as show, parseNumber, reading } from '@/domain/numbers';
+import { litres as show, money, parseNumber, reading } from '@/domain/numbers';
 import { can } from '@/domain/roles';
 import { plainDay } from '@/domain/time';
 import type { Sql } from './db';
@@ -6,13 +6,15 @@ import { audit, need, one, RuleError, text, type Ctx } from './context';
 import { getSettings } from './settings';
 import { listNozzles, listTanks, replaceStartFigure, type Day } from './station';
 import { findDelivery, replaceDelivery } from './deliveries';
+import { replaceMoney } from './handovers';
+import { handoversOf } from './money';
 import { replaceReading } from './readings';
 import { hours } from './shifts';
 import { saveResults } from './closing';
 import { updateAlerts } from './stock';
 
 // closing_reading also covers a reading at the end of a shift
-export type CorrectionKind = 'delivery_litres' | 'delivery_cost' | 'delivery_cancel' | 'starting_figure' | 'closing_reading';
+export type CorrectionKind = 'delivery_litres' | 'delivery_cost' | 'delivery_cancel' | 'starting_figure' | 'closing_reading' | 'handover_cash' | 'handover_card';
 export type Correction = {
   id: number; kind: CorrectionKind; subjectId: number; day: string | null; oldValue: number; newValue: number; reason: string;
   status: 'waiting' | 'approved' | 'refused'; askedBy: string; askedAt: Date; what: string;
@@ -36,6 +38,11 @@ async function findSubject(sql: Sql, kind: CorrectionKind, id: number): Promise<
     const n = m && (await listNozzles(sql)).find((x) => x.id === m.nozzleId);
     return m && n ? { dayId: m.dayId, closed: m.closed, from: m.day, value: m.reading, what: `${m.starts ? 'Shift reading' : 'Closing reading'} of ${n.label}, ${n.fuel}, on ${plainDay(m.day)}${m.starts ? `, ${hours({ starts: m.starts, ends: m.ends })}` : ''}` } : null;
   }
+  if (kind === 'handover_cash' || kind === 'handover_card') {
+    const day = await one(sql.query<Day>('select d.id, d.day::text as day, d.closed_at as "closedAt" from handover h join stock_day d on d.id = h.stock_day_id where h.id = $1', [id])), h = day && (await handoversOf(sql, [day.id])).find((x) => x.id === id);
+    const cash = kind === 'handover_cash';
+    return h && day ? { dayId: day.id, closed: !!day.closedAt, from: day.day, value: cash ? h.cash : h.card, what: `${cash ? 'Cash' : 'Card total'} from ${h.operator} on ${plainDay(day.day)}, ${h.name}` } : null;
+  }
   const d = await findDelivery(sql, id);
   if (!d || d.status !== 'confirmed') return null;
   const name = `delivery of ${d.fuel} on ${plainDay(d.day)}, invoice ${d.invoiceNo}`;
@@ -45,7 +52,7 @@ async function findSubject(sql: Sql, kind: CorrectionKind, id: number): Promise<
   };
 }
 
-const showValue = (kind: CorrectionKind, v: number) => (kind === 'closing_reading' ? reading(v) : kind === 'delivery_cost' ? `Rs ${v}` : `${show(v)} L`);
+const showValue = (kind: CorrectionKind, v: number) => (kind === 'closing_reading' ? reading(v) : kind === 'handover_cash' || kind === 'handover_card' ? money(v) : kind === 'delivery_cost' ? `Rs ${v}` : `${show(v)} L`);
 export const correctionText = (c: Pick<Correction, 'kind' | 'oldValue' | 'newValue'>) =>
   c.kind === 'delivery_cancel' ? `${showValue(c.kind, c.oldValue)} comes off the stock` : `${showValue(c.kind, c.oldValue)} to ${showValue(c.kind, c.newValue)}`;
 
@@ -77,6 +84,9 @@ async function apply(ctx: Ctx, kind: CorrectionKind, subjectId: number, value: n
     await replaceStartFigure(ctx, tankId, value, reason);
   } else if (kind === 'closing_reading') {
     await replaceReading(ctx, subjectId, value, reason);
+  } else if (kind === 'handover_cash' || kind === 'handover_card') {
+    await replaceMoney(ctx, subjectId, kind === 'handover_cash' ? { cash: value } : { card: value }, reason);
+    return []; // The sales and the stock stay as they are
   } else if (kind === 'delivery_cancel') {
     await ctx.sql.query(`update delivery set status = 'cancelled', change_reason = $2 where id = $1`, [subjectId, reason]);
   } else {
@@ -93,7 +103,7 @@ export async function askCorrection(ctx: Ctx, input: { kind: CorrectionKind; sub
   const s = await findSubject(ctx.sql, input.kind, input.subjectId);
   if (!s) throw new RuleError('This record has already been changed. Load the page again.');
   if (input.kind === 'closing_reading' && !(await getSettings(ctx.sql)).closedMeterCorrections) throw new RuleError('A meter reading is final once the day is closed. The owner can change this on the Limits page.');
-  if (!s.closed && input.kind !== 'starting_figure') throw new RuleError('This day is still open, so correct it on the Closing page.');
+  if (!s.closed && input.kind !== 'starting_figure') throw new RuleError(`This day is still open, so correct it on the ${input.kind.startsWith('handover') ? 'Sales and cash' : 'Closing'} page.`);
   const value = input.kind === 'delivery_cancel' ? 0 : parseNumber(input.value);
   if (value == null || (value === 0 && (input.kind === 'delivery_litres' || input.kind === 'delivery_cost'))) throw new RuleError('Enter the right figure.', { value: 'Enter the right figure.' });
   if (value === s.value) throw new RuleError('This is the figure already on record.', { value: 'This is the figure already on record.' });
