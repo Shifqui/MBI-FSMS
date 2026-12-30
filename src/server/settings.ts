@@ -23,6 +23,7 @@ export type Settings = {
   shortFromSalary: boolean;
   /** W9: what the manager gives without the owner, and up to which day of a month */
   advanceLimit: { rupees: number; days: number };
+  /** E3 */ expenseDayLimit: number; /** E4 */ cashExpenseLimit: number; /** E9 */ cashBankDays: number; cashKeep: number; /** E10 */ cardDays: number;
   lowDays: (fuelId: number) => number;
 };
 
@@ -44,6 +45,11 @@ export async function getSettings(sql: Sql): Promise<Settings> {
     payRules: { monthDays: Number(value('unpaid_day_divisor')), dayAllowanceInSalary: value('day_allowance_in_salary') === 'on', epfStaff: Number(value('epf_staff_pct')), epfStation: Number(value('epf_station_pct')), etf: Number(value('etf_pct')) },
     shortFromSalary: value('short_from_salary') === 'on',
     advanceLimit: { rupees: Number(value('advance_limit_rupees')), days: Number(value('advance_limit_days')) },
+    expenseDayLimit: Number(value('expense_day_limit')),
+    cashExpenseLimit: Number(value('cash_expense_limit')),
+    cashBankDays: Number(value('cash_bank_days')),
+    cashKeep: Number(value('cash_keep_rupees')),
+    cardDays: Number(value('card_money_days')),
     lowDays: (fuelId) => Number(value('low_days', fuelId)),
   };
 }

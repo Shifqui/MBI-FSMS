@@ -7,13 +7,17 @@ import { difference, exactLitres, litres, money, signedLitres } from '@/domain/n
 import { can } from '@/domain/roles';
 import { monthName, plainDay, shortDay } from '@/domain/time';
 import { addCustomer, cancelBill, cancelPayment, changeCustomer, customerChoices, enterPayment, makeBill, makeDueBills, setCreditLimit, setCustomerActive, setLetterhead, setOldBalance } from '@/server/accounts';
+import { addBank, changeBank } from '@/server/banks';
+import { cancelCardReceipt, cancelCount, cancelMove, cancelSupplierPayment, enterCardReceipt, enterCount, enterMove, markCountsSeen, paySupplier } from '@/server/cash';
 import { change, RuleError, type Ctx } from '@/server/context';
 import { getDb } from '@/server/db';
 import { adjustStock, closeDay, decideAdjustment } from '@/server/closing';
 import { askCorrection, decideCorrection, enterLateSlip, markCorrectionsSeen, type CorrectionKind } from '@/server/corrections';
 import { checkStart, saveStart, saveWater, settleDifference } from '@/server/checks';
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
+import { addTypes, cancelExpense, changeType, enterExpense, enterRefreshments, markExpensesSeen } from '@/server/expenses';
 import { cancelMoney, correctMoney, countMoney, enterMoney, shiftsToHandOver } from '@/server/handovers';
+import { addLender, cancelLoanMove, changeLender, enterLoanMove } from '@/server/loans';
 import { cancelPrice, setPrice } from '@/server/money';
 import { addAttendance, copyWeek, repeatWeek, saveAttendance, savePlan } from '@/server/roster';
 import { addExtra, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, enterAdvance, paySalaries, sendSalaries, takeBackSalaries } from '@/server/salaries';
@@ -222,6 +226,37 @@ export const approveSalariesAction = async (_: FormState, data: FormData) => act
 export const takeBackSalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `The salaries of ${monthName((await takeBackSalaries(c, Number(f.id), f.reason)).month)} are back with the manager and can change again.`);
 export const paySalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { names, rupees } = await paySalaries(c, Number(f.id), f); return `${names.length === 1 ? `The salary of ${names[0]} is` : `${names.length} salaries are`} marked as paid, ${money(rupees)}.`; });
 export const cancelSalaryPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelSalaryPayment(c, Number(f.id), f.reason); return 'Payment taken out. It stays on record.'; });
+
+// Expenses
+
+export const enterExpenseAction = async (_: FormState, data: FormData) => act(data, async (c, f) => {
+  const e = await enterExpense(c, f);
+  return `Saved: ${e.type}, ${money(e.rupees)}.${e.flagged.length ? ' The owner sees this day, because it is over a limit.' : ''}${e.tooMuchCash ? ' It was paid in cash, so the tax office may not accept it as a cost.' : ''}`;
+});
+export const cancelExpenseAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelExpense(c, Number(f.id), f.reason); return 'Expense taken out. It stays on record.'; });
+export const refreshmentsAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { days, rupees } = await enterRefreshments(c, f); return `Refreshment money of ${days === 1 ? 'one day' : `${days} days`} saved, ${money(rupees)}.`; });
+export const expensesSeenAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await markExpensesSeen(c, Number(f.upTo)); return 'Ticked off. You find them again on the Expenses page.'; });
+export const addTypesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { added } = await addTypes(c, f); return added.length === 1 ? `${added[0]} is in the list.` : `${added.length} types are in the list.`; });
+export const changeTypeAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await changeType(c, Number(f.id), f); return 'Type saved.'; });
+
+// Cash, banks and loans
+
+const leftInHand = (v: number | null) => (v == null ? '' : v < 0 ? ' More cash has gone out than came in, so something is not entered yet.' : ` ${money(v)} is in hand now.`);
+export const countCashAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { rupees, difference: out } = await enterCount(c, f); return `${money(rupees)} saved as counted.${outcome(out)}`; });
+export const cancelCountAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelCount(c, Number(f.id), f.reason); return 'Count taken out. It stays on record.'; });
+export const countsSeenAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await markCountsSeen(c, Number(f.upTo)); return 'Ticked off. The counts stay on the Cash and bank page.'; });
+export const cashMoveAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { kind, rupees, inHand } = await enterMove(c, f); return `${money(rupees)} ${{ deposit: 'taken to the bank', withdrawal: 'taken from the bank', owner_out: 'given to the owner', owner_in: 'put in by the owner' }[kind]}.${leftInHand(inHand)}`; });
+export const cancelMoveAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelMove(c, Number(f.id), f.reason); return 'Taken out. It stays on record.'; });
+export const cardReceiptAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { rupees, waiting } = await enterCardReceipt(c, f); return `${money(rupees)} of card money saved. ${waiting ? `${money(waiting)} is still on its way.` : 'Nothing is on its way now.'}`; });
+export const cancelCardReceiptAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelCardReceipt(c, Number(f.id), f.reason); return 'Taken out. This card money is on its way again.'; });
+export const supplierPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `${money((await paySupplier(c, f)).rupees)} for fuel saved.`);
+export const cancelSupplierPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelSupplierPayment(c, Number(f.id), f.reason); return 'Payment taken out. It stays on record.'; });
+export const addBankAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `${(await addBank(c, f)).name} is in the list.`);
+export const changeBankAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await changeBank(c, Number(f.id), f); return 'Bank saved.'; });
+export const addLenderAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const l = await addLender(c, f); return { ok: `${l.name} is in the list.`, next: `/bank/loans/${l.id}` }; });
+export const changeLenderAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await changeLender(c, Number(f.id), f); return 'Details saved.'; });
+export const loanMoveAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { name, rupees, owed } = await enterLoanMove(c, Number(f.lenderId), f); return `${money(rupees)} ${f.kind === 'borrowed' ? 'borrowed from' : 'paid back to'} ${name}. ${owed ? `The station owes ${money(owed)} now.` : 'Nothing is owed now.'}`; });
+export const cancelLoanMoveAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelLoanMove(c, Number(f.id), f.reason); return 'Taken out. It stays on record.'; });
 
 // Setup and limits
 

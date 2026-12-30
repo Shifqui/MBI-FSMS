@@ -8,13 +8,11 @@ import { getSettings } from '@/server/settings';
 import { lastSentMonth, listStaff } from '@/server/staff';
 import { Checks, Field, Form } from '@/ui/form';
 import { Facts, Fold, Table, Warning } from '@/ui/parts';
-import { StaffApprovals, workText } from '@/ui/staff';
+import { PAID_OUT, StaffApprovals, workText } from '@/ui/staff';
 import { addExtraAction, approveSalariesAction, cancelExtraAction, cancelSalaryPaymentAction, paySalariesAction, sendSalariesAction, takeBackSalariesAction } from '../../../actions';
 import { pageCtx } from '../../../session';
 
 export const metadata = { title: 'Salaries' };
-
-const METHODS = Object.entries(PAY_METHODS).filter(([m]) => m !== 'card').map(([value, text]) => ({ value, text }));
 
 /** Only the columns that someone has something in are shown */
 const COLUMNS: { head: string; of: (l: Line) => number }[] = [
@@ -57,7 +55,7 @@ export default async function Salaries({ searchParams }: PageProps<'/staff/salar
         <p>Do this after the money is given or sent. Choose the people who were paid in the same way.</p>
         <Form key={unpaid.map((l) => l.id).join()} action={paySalariesAction} hidden={{ id: run.id }} submit="Mark as paid">
           <Checks label="Paid to" name="lines" items={unpaid.map((l) => ({ name: `line-${l.id}`, text: `${l.name}, ${money(l.net)}` }))} />
-          <div className="fields"><Field label="Paid by" name="method" empty="Choose" options={METHODS} /><Field label="Paid on" name="paidOn" type="date" value={today} max={today} /><Field label="Cheque or transfer number" name="reference" /></div>
+          <div className="fields"><Field label="Paid by" name="method" empty="Choose" options={PAID_OUT} /><Field label="Paid on" name="paidOn" type="date" value={today} max={today} /><Field label="Cheque or transfer number" name="reference" /></div>
         </Form>
       </section>}
 

@@ -1,10 +1,13 @@
 import Link from 'next/link';
 import { lasts } from '@/domain/lowstock';
 import { difference, litres, money, round2, rupees } from '@/domain/numbers';
-import { dayOf, longDay, moment, plainDay } from '@/domain/time';
+import { dayOf, longDay, moment, monthName, monthOf, plainDay } from '@/domain/time';
 import { accounts } from '@/server/accounts';
+import { cardsNow, cashNow, countsToSee } from '@/server/cash';
 import { countDifferences, latestWater } from '@/server/checks';
 import { openDeliveries } from '@/server/deliveries';
+import { expenseMonth, expensesToSee } from '@/server/expenses';
+import { listLenders, owedToLenders } from '@/server/loans';
 import { openMoney, type Checked } from '@/server/money';
 import { correctionsToSee } from '@/server/corrections';
 import { latestCosts, moneyReport, sales, shortagesToSee, whose, type Period } from '@/server/reports';
@@ -12,7 +15,7 @@ import { getSettings } from '@/server/settings';
 import { withoutPay } from '@/server/staff';
 import { listFuels, openDay } from '@/server/station';
 import { openAlerts, tankLevels } from '@/server/stock';
-import { correctionsSeenAction, shortagesSeenAction } from '../../actions';
+import { correctionsSeenAction, countsSeenAction, expensesSeenAction, shortagesSeenAction } from '../../actions';
 import { Approvals } from '@/ui/approvals';
 import { Over, owes } from '@/ui/credit';
 import { Form } from '@/ui/form';
@@ -40,6 +43,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
   const short = await shortagesToSee(ctx), alone = await correctionsToSee(ctx);
   const out = [...soFar.checks.filter((c) => (c.short || c.flagged) && c.handovers.length && c.handovers.every((h) => h.confirmedAt)).map((check) => ({ day: day.day, check })), ...(report?.flagged.filter((x) => x.day === last && !x.check.short) ?? [])];
   const credit = await accounts(ctx), owing = credit.filter((a) => a.owed !== 0).sort((a, b) => b.owed - a.owed), watch = credit.filter((a) => a.over || a.late), noLimit = credit.filter((a) => a.active && a.limit == null), noPay = await withoutPay(ctx.sql, ctx.now);
+  const spent = await expensesToSee(ctx), month = await expenseMonth(ctx, monthOf(dayOf(ctx.now))), cash = await cashNow(ctx), cards = await cardsNow(ctx), counts = await countsToSee(ctx, cash), lenders = await listLenders(ctx), lateLoans = lenders.filter((l) => l.late);
   const unpriced = soFar.fuels.filter((f) => f.price == null).map((f) => f.fuel);
   const href = (p: Period, f: number | null) => `/overview?period=${p}${f ? `&fuel=${f}` : ''}`;
   return (
@@ -49,7 +53,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
       <StaffApprovals ctx={ctx} />
       <section className="card">
         <h2>Needs attention</h2>
-        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && !out.length && !short && !alone.length && !unpriced.length && !watch.length && !noLimit.length && !noPay.length && <p>Nothing right now.</p>}
+        {!low.length && !odd.length && !waiting.length && !behind && !wet.length && !different && !out.length && !short && !alone.length && !unpriced.length && !watch.length && !noLimit.length && !noPay.length && !spent && !counts.length && !cash?.late && !cards?.late && !lateLoans.length && <p>Nothing right now.</p>}
         <ul className="list">
           {behind && <li><b>{plainDay(day.day)} is not closed yet</b><span>The figures below are only as fresh as the last readings.</span></li>}
           {low.map((t) => <li key={t.tank.id}><div className="title"><Low level={alertLevel(t, alerts)} /><h3>{t.tank.fuel}</h3></div><span>{litres(t.check.usable)} L of usable fuel left, {lasts(t.check.daysLeft)} of sales. {planText(t, alerts)} These are estimates, and the tank may hold less.</span></li>)}
@@ -69,6 +73,21 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
             {alone.map((c) => <span key={c.id}>{c.summary.replace(/[.\s]*$/, '.')} {c.reason.replace(/[.\s]*$/, '.')} <span className="quiet">{c.by}, {moment(c.at)}</span></span>)}
             <Form action={correctionsSeenAction} hidden={{ upTo: alone[0].id }} submit="I have seen this" look="secondary" className="" />
           </li>}
+          {spent && <li>
+            <h3>{spent.days.length === 1 ? `Expenses of ${plainDay(spent.days[0].day)}` : `Expenses of ${spent.days.length} days`}</h3>
+            {spent.days.slice(0, 3).map((d) => <span key={d.day}><b>{plainDay(d.day)}</b>, {d.reasons.join('. ')}. <span className="quiet">{d.list.map((e) => `${e.type}${e.paidTo ? `, ${e.paidTo}` : ''}: ${money(e.rupees)}`).join('. ')}</span></span>)}
+            {spent.days.length > 3 && <span>And {spent.days.length - 3} more days.</span>}
+            <div className="folds"><Link href="/expenses">Open Expenses</Link><Form action={expensesSeenAction} hidden={{ upTo: spent.upTo }} submit="I have seen this" look="secondary" className="" /></div>
+          </li>}
+          {counts.length > 0 && <li>
+            <h3>The cash in hand was not right when it was counted</h3>
+            {counts.slice(0, 5).map((c) => <span key={c.id}><Out v={c.difference} flagged={Math.abs(c.difference!) > limit} /> at the end of {plainDay(c.day)}. {c.note && `${c.note.replace(/[.\s]*$/, '.')} `}<span className="quiet">Counted by {c.enteredBy}</span></span>)}
+            {counts.length > 5 && <span>And {counts.length - 5} more.</span>}
+            <div className="folds"><Link href="/bank">Open Cash and bank</Link><Form action={countsSeenAction} hidden={{ upTo: Math.max(...counts.map((c) => c.id)) }} submit="I have seen this" look="secondary" className="" /></div>
+          </li>}
+          {cash?.late && <li><b>{money(cash.late.rupees)} in cash is not at the bank yet</b><span>It is at the station since {plainDay(cash.late.from)} or before. <Link href="/bank">Open Cash and bank</Link></span></li>}
+          {!!cards?.late && <li><b>{money(cards.late)} of card money is late</b><span>It should be at the bank by now. <Link href="/bank">Open Cash and bank</Link></span></li>}
+          {lateLoans.map((l) => <li key={`l${l.id}`}><div className="title"><Over>Late</Over><h3>{money(l.late)} to {l.name}</h3></div><span>This loan was to be paid back by {plainDay(l.nextDue!)}. <Link href={`/bank/loans/${l.id}`}>Open the loan</Link></span></li>)}
           {watch.map((a) => <li key={`k${a.id}`}><div className="title">{a.over && <Over>Over the limit</Over>}{a.late > 0 && <Over>Late bill</Over>}<h3>{a.name}</h3></div><span>Owes {money(a.owed)}{a.limit != null && `, and the limit is ${money(a.limit)}`}. {a.late > 0 && `${money(a.late)} was to be paid by ${plainDay(a.bills.find((b) => b.late)!.dueOn)}. `}<Link href={`/credit/${a.id}`}>Open the customer</Link></span></li>)}
           {noLimit.length > 0 && <li><b>{noLimit.length === 1 ? 'A credit customer has' : `${noLimit.length} credit customers have`} no limit yet: {noLimit.map((a) => a.name).join(', ')}</b><span>Operators have to ask the manager first until you set it. <Link href={noLimit.length === 1 ? `/credit/${noLimit[0].id}` : '/credit'}>Set the limit</Link></span></li>}
           {noPay.length > 0 && <li><b>The pay is not set yet for {noPay.map((p) => p.name).join(', ')}</b><span>Salaries can’t be worked out without it. <Link href={noPay.length === 1 ? `/staff/${noPay[0].id}` : '/staff'}>Set the pay</Link></span></li>}
@@ -125,6 +144,20 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
           <p className="quiet">One shift is marked when it is out by more than {money(limit)}. {shortFromSalary ? 'When it is short by more than that, all of it comes off the salary.' : 'This only shows the differences. Nothing is taken from anyone’s salary.'} <Link href="/sales/operators">Compare the months</Link></p>
         </section>
       </div>}
+
+      <h2>Money at the station</h2>
+      <div className="grid">
+        <section className="card">
+          <div><p className="quiet">Cash in hand</p><p className="hero">{cash ? money(cash.inHand) : 'Not counted yet'}</p></div>
+          <Facts wide items={[...(cards ? [['Card money on its way', money(Math.max(0, cards.waiting))] as [string, string]] : []), ...(lenders.length ? [['Owed to lenders', money(owedToLenders(lenders))] as [string, string]] : [])]} />
+          <Link className="button secondary" href="/bank">Open Cash and bank</Link>
+        </section>
+        <section className="card">
+          <div><p className="quiet">Expenses in {monthName(month.month)}</p><p className="hero">{money(month.rupees)}</p></div>
+          <Facts wide items={[...month.types.slice(0, 4).map((t) => [t.name, money(t.rupees)] as [string, string]), ...(month.types.length > 4 ? [['Other types', money(round2(month.types.slice(4).reduce((a, t) => a + t.rupees, 0)))] as [string, string]] : []), ...(month.cardCharges ? [['Kept by the banks from the card money', money(month.cardCharges)] as [string, string]] : [])]} />
+          <Link className="button secondary" href="/expenses">Open Expenses</Link>
+        </section>
+      </div>
 
       {credit.length > 0 && <>
         <h2>Credit customers</h2>
