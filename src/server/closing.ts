@@ -116,12 +116,17 @@ export async function closeDay(ctx: Ctx, dayId: number) {
   return day;
 }
 
-export type DailyRow = { dayId: number; day: string; tankId: number; fuel: string; tank: string; opening: number; delivered: number; sold: number; adjusted: number; book: number; corrected: boolean };
+export type DailyRow = { dayId: number; day: string; tankId: number; fuelId: number; fuel: string; tank: string; opening: number; delivered: number; sold: number; adjusted: number; book: number; corrected: boolean };
+const RESULT = `select d.id as "dayId", d.day::text as day, r.tank_id as "tankId", t.fuel_id as "fuelId", f.name as fuel, t.name as tank, r.opening::float8 as opening, r.delivered::float8 as delivered, r.sold::float8 as sold,
+    r.adjusted::float8 as adjusted, r.book::float8 as book, exists (select 1 from daily_tank_result o where o.replaced_by_id = r.id) as corrected
+  from daily_tank_result r join stock_day d on d.id = r.stock_day_id join tank t on t.id = r.tank_id join fuel f on f.id = t.fuel_id where r.replaced_by_id is null`;
+/** The last closed days, the newest first */
 export async function dailyResults(ctx: Ctx, days: number): Promise<DailyRow[]> {
   need(ctx, 'seeStock');
-  return ctx.sql.query<DailyRow>(
-    `select d.id as "dayId", d.day::text as day, r.tank_id as "tankId", f.name as fuel, t.name as tank, r.opening::float8 as opening, r.delivered::float8 as delivered, r.sold::float8 as sold,
-       r.adjusted::float8 as adjusted, r.book::float8 as book, exists (select 1 from daily_tank_result o where o.replaced_by_id = r.id) as corrected
-     from daily_tank_result r join stock_day d on d.id = r.stock_day_id join tank t on t.id = r.tank_id join fuel f on f.id = t.fuel_id
-     where r.replaced_by_id is null and d.day > (select max(day) from stock_day where closed_at is not null) - $1::int order by d.day desc, r.tank_id`, [days]);
+  return ctx.sql.query<DailyRow>(`${RESULT} and d.day > (select max(day) from stock_day where closed_at is not null) - $1::int order by d.day desc, r.tank_id`, [days]);
+}
+/** The oldest first */
+export async function resultsBetween(ctx: Ctx, from: string, to: string): Promise<DailyRow[]> {
+  need(ctx, 'seeStock');
+  return ctx.sql.query<DailyRow>(`${RESULT} and d.closed_at is not null and d.day between $1 and $2 order by d.day, r.tank_id`, [from, to]);
 }

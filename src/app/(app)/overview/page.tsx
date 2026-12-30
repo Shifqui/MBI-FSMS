@@ -137,6 +137,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
           <div><p className="quiet">Sales, {plainDay(report.from)} to {plainDay(report.to)}</p><p className="hero">{money(Math.round(report.sales))}</p></div>
           <Facts wide items={[...report.fuels.map((f) => [f.fuel, money(f.rupees!)] as [string, string]), ['Cash', money(report.cash)], ['Card payments', money(report.card)], ...(report.credit ? [['Fuel on credit', money(report.credit)] as [string, string]] : []), [<b key="d">Money short or over</b>, report.difference == null ? 'Not checked' : difference(report.difference)]]} />
           {report.without > 0 && report.difference != null && <p className="quiet">{report.without === 1 ? 'One day has' : `${report.without} days have`} no money on record and {report.without === 1 ? 'is' : 'are'} left out of the last line.</p>}
+          <Link className="button secondary" href="/reports/period">Open the report with the profit</Link>
         </section>
         <section className="card">
           <h3>Money short and over, by operator</h3>

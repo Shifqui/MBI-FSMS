@@ -23,7 +23,7 @@ export type Settings = {
   shortFromSalary: boolean;
   /** W9: what the manager gives without the owner, and up to which day of a month */
   advanceLimit: { rupees: number; days: number };
-  /** E3 */ expenseDayLimit: number; /** E4 */ cashExpenseLimit: number; /** E9 */ cashBankDays: number; cashKeep: number; /** E10 */ cardDays: number;
+  /** E3 */ expenseDayLimit: number; /** E4 */ cashExpenseLimit: number; /** E9 */ cashBankDays: number; cashKeep: number; /** E10 */ cardDays: number; /** B13 */ messageReminder: string;
   lowDays: (fuelId: number) => number;
 };
 
@@ -50,6 +50,7 @@ export async function getSettings(sql: Sql): Promise<Settings> {
     cashBankDays: Number(value('cash_bank_days')),
     cashKeep: Number(value('cash_keep_rupees')),
     cardDays: Number(value('card_money_days')),
+    messageReminder: value('message_reminder_time'),
     lowDays: (fuelId) => Number(value('low_days', fuelId)),
   };
 }

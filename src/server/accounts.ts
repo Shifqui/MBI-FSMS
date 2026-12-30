@@ -259,6 +259,15 @@ export async function statement(ctx: Ctx, customerId: number, wantedFrom: unknow
   return { customer, from, to, opening, entries, charged: total(mine, 'charged'), paid: total(mine, 'paid'), closing: balance };
 }
 
+/** B9: what the customers owed at the end of a day, the most first. Below zero: paid ahead. */
+export async function owedOn(ctx: Ctx, day: string): Promise<{ id: number; name: string; owed: number }[]> {
+  need(ctx, 'manageCredit');
+  const customers = await ctx.sql.query<Customer>(CUSTOMER), slips = (await customerSlips(ctx.sql)).filter((s) => s.day <= day);
+  const paid = await ctx.sql.query<{ id: number; rupees: number }>('select customer_id as id, sum(rupees)::float8 as rupees from customer_payment where cancelled_at is null and customer_id is not null and paid_on <= $1 group by customer_id', [day]);
+  return customers.map((c) => ({ id: c.id, name: c.name, owed: round2(c.oldBalance + sum(slips.filter((s) => s.customerId === c.id).map((s) => s.rupees ?? 0)) - (paid.find((p) => p.id === c.id)?.rupees ?? 0)) }))
+    .filter((c) => c.owed !== 0).sort((a, b) => b.owed - a.owed || a.name.localeCompare(b.name));
+}
+
 // The station's own details, printed at the top of a bill
 
 export type Letterhead = { /** The name on the bills */ name: string; address: string | null; phone: string | null; /** K15: for tax invoices */ vatName: string | null; vatNo: string | null; invoiceCode: string | null; /** The last number used before the system */ lastInvoice: number; supplyPlace: string | null };

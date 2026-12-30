@@ -1,5 +1,5 @@
 // Every starting value that a person may still want to change, in one place.
-// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md, K rules in docs/credit-rules.md, W rules in docs/staff-rules.md and E rules in docs/expenses-and-bank-rules.md.
+// `rule` is the number in the "Fuel stock rules for one station" document and `status` is what it says there. M rules are in docs/sales-and-cash-rules.md, K rules in docs/credit-rules.md, W rules in docs/staff-rules.md, E rules in docs/expenses-and-bank-rules.md and B rules in docs/report-rules.md.
 // The types of expenses a station starts with are in db/migrations/009_expenses.sql. The rest are added on the Expenses page.
 // After the first start these are rows in the database: the owner changes them on the Limits page,
 // and the manager or owner changes fuels, tanks, pumps and shift times on the Setup page.
@@ -32,7 +32,8 @@ export type SettingName =
   | 'cash_expense_limit'
   | 'cash_bank_days'
   | 'cash_keep_rupees'
-  | 'card_money_days';
+  | 'card_money_days'
+  | 'message_reminder_time';
 
 export type SettingSpec = {
   label: string;
@@ -151,13 +152,17 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
     label: 'Days for card money to reach the bank', help: 'Saturdays, Sundays and holidays do not count. After that, the manager and the owner see a warning.',
     rule: 'E10', status: 'Confirmed', kind: 'whole', unit: 'days', min: 0, max: 30, value: '3',
   },
+  message_reminder_time: {
+    label: 'Reminder for the daily message', help: 'The message with the sales of the day before goes out before 9:30 AM. From this time on, the manager and the owner see a reminder when it has not gone out.',
+    rule: 'B13', status: 'Confirmed', kind: 'time', value: '09:00',
+  },
 };
 
 export const STATION_NAME = 'MBI Fuel Station';
 
 export const FUELS = [
-  { name: 'Petrol 92', shortCode: '92', orderLitres: 6600, normalDailyLitres: 1800, lowDays: '2.5', lowDaysStatus: 'Confirmed' as Status },
-  { name: 'Auto Diesel', shortCode: 'AD', orderLitres: 6600, normalDailyLitres: 1000, lowDays: '3', lowDaysStatus: 'Confirmed' as Status },
+  { name: 'Petrol 92', shortCode: '92', supplierCode: 'LP92', orderLitres: 6600, normalDailyLitres: 1800, lowDays: '2.5', lowDaysStatus: 'Confirmed' as Status },
+  { name: 'Auto Diesel', shortCode: 'AD', supplierCode: 'LAD', orderLitres: 6600, normalDailyLitres: 1000, lowDays: '3', lowDaysStatus: 'Confirmed' as Status },
 ];
 
 /** T8 and T6: 2,000 imperial gallons, filled to 95% at most, with 5% dead stock */
@@ -178,5 +183,7 @@ export const PUMPS = [
 
 /** D11: filled in on the delivery form, where it can still be changed */
 export const SUPPLIER = 'Sinopec';
+/** B6: the profit uses this cost */
+export const COST_HINT = 'What the invoice comes to after the discount, with VAT, divided by its litres';
 
 export const ADJUSTMENT_KINDS = ['Spill', 'Tank cleaning', 'Other'];

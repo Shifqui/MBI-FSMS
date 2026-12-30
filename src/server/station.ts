@@ -1,25 +1,25 @@
 import { FUELS, PUMPS, SETTINGS, STATION_NAME, TANKS, type SettingName } from '@/domain/defaults';
-import { parseNumber, reading, litres as showLitres } from '@/domain/numbers';
+import { money, parseNumber, reading, litres as showLitres } from '@/domain/numbers';
 import { addDays, at, dayOf, isDay, longDay } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, text, type Ctx } from './context';
 import { insertSetting } from './settings';
 
-export type Fuel = { id: number; name: string; code: string; orderLitres: number; normalDaily: number; active: boolean };
+export type Fuel = { id: number; name: string; code: string; orderLitres: number; normalDaily: number; active: boolean; /** B11: the supplier's name for it */ supplierCode: string | null };
 export type Tank = {
   id: number; name: string; fuelId: number; fuel: string; code: string; orderLitres: number; normalDaily: number;
-  capacity: number; safeFillPct: number; deadStockPct: number; offFrom: string | null; startLitres: number | null; startAsOf: string | null;
+  capacity: number; safeFillPct: number; deadStockPct: number; offFrom: string | null; startLitres: number | null; startAsOf: string | null; /** B6 */ startCost: number | null;
 };
 export type Nozzle = { id: number; name: string; label: string; pumpId: number; pump: string; tankId: number; fuel: string; code: string; offFrom: string | null };
 export type Day = { id: number; day: string; closedAt: Date | null };
 
 export const listFuels = (sql: Sql) =>
-  sql.query<Fuel>('select id, name, short_code as code, order_litres::float8 as "orderLitres", normal_daily_litres::float8 as "normalDaily", active from fuel order by id');
+  sql.query<Fuel>('select id, name, short_code as code, order_litres::float8 as "orderLitres", normal_daily_litres::float8 as "normalDaily", active, supplier_code as "supplierCode" from fuel order by id');
 
 export const listTanks = (sql: Sql) => sql.query<Tank>(
   `select t.id, t.name, t.fuel_id as "fuelId", f.name as fuel, f.short_code as code, f.order_litres::float8 as "orderLitres", f.normal_daily_litres::float8 as "normalDaily",
      t.capacity_litres::float8 as capacity, t.safe_fill_pct::float8 as "safeFillPct", t.dead_stock_pct::float8 as "deadStockPct", t.off_from::text as "offFrom",
-     s.litres::float8 as "startLitres", s.as_of::text as "startAsOf"
+     s.litres::float8 as "startLitres", s.as_of::text as "startAsOf", s.cost_per_litre::float8 as "startCost"
    from tank t join fuel f on f.id = t.fuel_id left join tank_start s on s.tank_id = t.id and s.replaced_by_id is null order by t.id`,
 );
 
@@ -62,7 +62,7 @@ export async function seedStation(ctx: Ctx) {
   await sql.query('insert into station (name) values ($1)', [STATION_NAME]);
   const fuels: Record<string, number> = {}, tanks: Record<string, number> = {};
   for (const f of FUELS) {
-    fuels[f.name] = await id(sql.query('insert into fuel (name, short_code, order_litres, normal_daily_litres) values ($1, $2, $3, $4) returning id', [f.name, f.shortCode, f.orderLitres, f.normalDailyLitres]));
+    fuels[f.name] = await id(sql.query('insert into fuel (name, short_code, order_litres, normal_daily_litres, supplier_code) values ($1, $2, $3, $4, $5) returning id', [f.name, f.shortCode, f.orderLitres, f.normalDailyLitres, f.supplierCode]));
     await insertSetting(sql, { name: 'low_days', fuelId: fuels[f.name], value: f.lowDays, day, by: null, now });
   }
   for (const [name, spec] of Object.entries(SETTINGS)) {
@@ -78,8 +78,8 @@ export async function seedStation(ctx: Ctx) {
   }
 }
 
-const insertStart = (ctx: Ctx, tankId: number, litres: number, asOf: string, reason: string | null = null) =>
-  one(ctx.sql.query<{ id: number }>('insert into tank_start (tank_id, litres, as_of, entered_by, entered_at, change_reason) values ($1, $2, $3, $4, $5, $6) returning id', [tankId, litres, asOf, ctx.user.id, ctx.now, reason]));
+const insertStart = (ctx: Ctx, tankId: number, litres: number, asOf: string, cost: number | null, reason: string | null = null) =>
+  one(ctx.sql.query<{ id: number }>('insert into tank_start (tank_id, litres, as_of, entered_by, entered_at, change_reason, cost_per_litre) values ($1, $2, $3, $4, $5, $6, $7) returning id', [tankId, litres, asOf, ctx.user.id, ctx.now, reason, cost]));
 
 const insertStartReading = (ctx: Ctx, nozzleId: number, value: number, readAt: Date) =>
   ctx.sql.query(`insert into meter_entry (nozzle_id, kind, reading, read_at, entered_by, entered_at) values ($1, 'start', $2, $3, $4, $5)`, [nozzleId, value, readAt, ctx.user.id, ctx.now]);
@@ -109,7 +109,7 @@ export async function startStation(ctx: Ctx, input: { asOf: unknown; values: Rec
   const figures = tanks.map((t) => ({ t, v: collect(() => tankLitres(t, input.values[`tank-${t.id}`], `tank-${t.id}`)) }));
   const readings = nozzles.map((n) => ({ n, v: collect(() => meterValue(input.values[`nozzle-${n.id}`], `nozzle-${n.id}`)) }));
   if (Object.keys(errors).length) throw new RuleError('Some figures are missing or wrong.', errors);
-  for (const { t, v } of figures) await insertStart(ctx, t.id, v!, input.asOf);
+  for (const { t, v } of figures) await insertStart(ctx, t.id, v!, input.asOf, null);
   for (const { n, v } of readings) await insertStartReading(ctx, n.id, v!, at(input.asOf, '22:00'));
   await ctx.sql.query('insert into stock_day (day) values ($1)', [addDays(input.asOf, 1)]);
   await audit(ctx, {
@@ -137,11 +137,22 @@ export async function correctStartReading(ctx: Ctx, nozzleId: number, value: unk
 }
 
 export async function replaceStartFigure(ctx: Ctx, tankId: number, litres: number, reason: string) {
-  const old = await one(ctx.sql.query<{ id: number; asOf: string }>('select id, as_of::text as "asOf" from tank_start where tank_id = $1 and replaced_by_id is null', [tankId]));
+  const old = await one(ctx.sql.query<{ id: number; asOf: string; cost: number | null }>('select id, as_of::text as "asOf", cost_per_litre::float8 as cost from tank_start where tank_id = $1 and replaced_by_id is null', [tankId]));
   if (!old) throw new RuleError('This tank has no starting figure yet.');
-  const next = await insertStart(ctx, tankId, litres, old.asOf, reason);
+  const next = await insertStart(ctx, tankId, litres, old.asOf, old.cost, reason);
   await ctx.sql.query('update tank_start set replaced_by_id = $2 where id = $1', [old.id, next!.id]);
   return { id: next!.id, asOf: old.asOf };
+}
+
+/** B6: what the fuel in the tank at the start had cost. Only the owner enters it, because it changes the profit. */
+export async function setStartCost(ctx: Ctx, tankId: number, value: unknown): Promise<{ fuel: string; cost: number }> {
+  need(ctx, 'seeProfit');
+  const tank = (await listTanks(ctx.sql)).find((t) => t.id === tankId && t.startLitres != null), cost = parseNumber(value);
+  if (!tank) throw new RuleError('This tank has no starting figure yet.');
+  if (!cost || cost > 10_000) throw new RuleError('Enter the cost of one litre.', { cost: cost ? 'This is too much for one litre.' : 'Enter the cost of one litre.' });
+  await ctx.sql.query('update tank_start set cost_per_litre = $2 where tank_id = $1 and replaced_by_id is null', [tankId, cost]);
+  await audit(ctx, { action: 'cost of the starting fuel set', subject: 'tank', id: tankId, old: tank.startCost, new: cost, summary: `${tank.fuel}, ${tank.name}: ${money(cost)} a litre` });
+  return { fuel: tank.fuel, cost };
 }
 
 function positive(value: unknown, field: string, message: string, max = 1_000_000): number {
@@ -177,7 +188,7 @@ export async function saveTank(ctx: Ctx, id: number | null, input: Record<string
   const [{ id: added }] = await ctx.sql.query<{ id: number }>('insert into tank (name, fuel_id, capacity_litres, safe_fill_pct, dead_stock_pct) values ($1, $2, $3, $4, $5) returning id', [name, fuel.id, shape.capacity, shape.safeFillPct, shape.deadStockPct]);
   const day = await openDay(ctx.sql);
   const start = day ? tankLitres(shape, input.start, 'start') : null;
-  if (day) await insertStart(ctx, added, start!, addDays(day.day, -1));
+  if (day) await insertStart(ctx, added, start!, addDays(day.day, -1), null);
   await audit(ctx, { action: 'tank added', subject: 'tank', id: added, summary: `${name}, ${fuel.name}`, new: { name, fuel: fuel.name, ...shape, start } });
 }
 
@@ -186,13 +197,16 @@ export async function saveFuel(ctx: Ctx, id: number | null, input: Record<string
   const name = text(input.name, 'name', 'Enter a name.', 40), code = text(input.code, 'code', 'Enter a short code.', 4);
   const order = positive(input.orderLitres, 'orderLitres', 'Enter the litres in one order.'), normal = positive(input.normalDaily, 'normalDaily', 'Enter the litres sold on a normal day.');
   await freeName(ctx, 'fuel', name, id ?? 0);
-  const old = id == null ? null : (await listFuels(ctx.sql)).find((f) => f.id === id);
+  const fuels = await listFuels(ctx.sql), old = id == null ? null : fuels.find((f) => f.id === id);
   if (old === undefined) throw new RuleError('This fuel is not in the list.');
+  const supplier = input.supplierCode === undefined ? old?.supplierCode ?? null : String(input.supplierCode).trim().toUpperCase() || null;
+  if (supplier && !/^[A-Z0-9]{1,10}$/.test(supplier)) throw new RuleError('Check the name on the order form.', { supplierCode: 'Use 1 to 10 letters and numbers, without spaces.' });
+  if (supplier && fuels.some((f) => f.supplierCode === supplier && f.id !== id)) throw new RuleError('Another fuel already has this name on the order form.', { supplierCode: 'Another fuel already has it.' });
   const [row] = old
-    ? await ctx.sql.query<{ id: number }>('update fuel set name = $2, short_code = $3, order_litres = $4, normal_daily_litres = $5 where id = $1 returning id', [old.id, name, code, order, normal])
-    : await ctx.sql.query<{ id: number }>('insert into fuel (name, short_code, order_litres, normal_daily_litres) values ($1, $2, $3, $4) returning id', [name, code, order, normal]);
+    ? await ctx.sql.query<{ id: number }>('update fuel set name = $2, short_code = $3, order_litres = $4, normal_daily_litres = $5, supplier_code = $6 where id = $1 returning id', [old.id, name, code, order, normal, supplier])
+    : await ctx.sql.query<{ id: number }>('insert into fuel (name, short_code, order_litres, normal_daily_litres, supplier_code) values ($1, $2, $3, $4, $5) returning id', [name, code, order, normal, supplier]);
   if (!old) await insertSetting(ctx.sql, { name: 'low_days', fuelId: row.id, value: SETTINGS.low_days.value, day: dayOf(ctx.now), by: ctx.user.id, now: ctx.now });
-  await audit(ctx, { action: old ? 'fuel changed' : 'fuel added', subject: 'fuel', id: row.id, summary: name, new: { name, code, order, normal }, old: old && { name: old.name, code: old.code, order: old.orderLitres, normal: old.normalDaily } });
+  await audit(ctx, { action: old ? 'fuel changed' : 'fuel added', subject: 'fuel', id: row.id, summary: name, new: { name, code, order, normal, supplier }, old: old && { name: old.name, code: old.code, order: old.orderLitres, normal: old.normalDaily, supplier: old.supplierCode } });
 }
 
 export async function addPump(ctx: Ctx, input: Record<string, unknown>) {

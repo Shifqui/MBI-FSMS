@@ -186,6 +186,21 @@ export function shortOf(days: (Pick<DayMoney, 'checks'> & { limit: number })[]):
   return short;
 }
 
+/** B7: what the salaries of a month cost the station, with its EPF and ETF, before advances and money short. byMonth: for the people who are paid by the month. */
+export async function salaryCost(ctx: Ctx, month: string): Promise<{ sent: boolean; byMonth: number; byWork: number }> {
+  const { run, lines } = await salaryMonth(ctx, month), cost = (list: Line[]) => round2(list.reduce((a, l) => a + l.base + l.allowance + l.cover + l.overtime + l.dayAllowance + l.plus - l.minus + l.epfStation + l.etf, 0));
+  return { sent: !!run, byMonth: cost(lines.filter((l) => l.kind === 'month')), byWork: cost(lines.filter((l) => l.kind !== 'month')) };
+}
+
+/** B7 and W15: how much of the money that was short on these days comes off salaries. A month that is sent keeps the limit it was sent with. */
+export async function shortTakenOff(ctx: Ctx, days: DayMoney[]): Promise<number> {
+  need(ctx, 'manageStaff');
+  const { shortFromSalary, moneyLimit } = await getSettings(ctx.sql), sent = new Map((await ctx.sql.query<{ month: string; limit: number | null }>('select month::text as month, short_limit::float8 as limit from salary_run where cancelled_at is null')).map((r) => [r.month, r.limit]));
+  const found = shortOf(days.flatMap((d) => { const month = monthOf(d.day.day), limit = sent.has(month) ? sent.get(month)! : shortFromSalary ? moneyLimit : null; return limit == null ? [] : [{ checks: d.checks, limit }]; }));
+  const paid = new Set((await listStaff(ctx.sql)).map((p) => p.userId));
+  return round2([...found].reduce((a, [id, rupees]) => a + (paid.has(id) ? rupees : 0), 0));
+}
+
 /** W15: what each person was short, minus what salaries already took off. Earlier months are worked out again with the limit they were sent with, so a slip that is found late gives the money back. */
 async function shortsLeft(ctx: Ctx, month: string, limit: number): Promise<Map<number, number>> {
   const days = await ctx.sql.query<Day & { limit: number }>(

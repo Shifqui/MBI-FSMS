@@ -76,7 +76,7 @@ export async function moneyReport(ctx: Ctx, period: Period): Promise<MoneyReport
   };
 }
 
-const closedBetween = (ctx: Ctx, from: string, to: string) => ctx.sql.query<Day>('select id, day::text as day, closed_at as "closedAt" from stock_day where closed_at is not null and day between $1 and $2 order by day', [from, to]);
+export const closedBetween = (ctx: Ctx, from: string, to: string) => ctx.sql.query<Day>('select id, day::text as day, closed_at as "closedAt" from stock_day where closed_at is not null and day between $1 and $2 order by day', [from, to]);
 const monthBefore = (month: string, n: number) => { const d = new Date(`${month}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 7); };
 
 export type Shortage = { day: string; check: Checked };

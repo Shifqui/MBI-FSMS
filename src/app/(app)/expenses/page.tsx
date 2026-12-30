@@ -79,9 +79,9 @@ export default async function Expenses({ searchParams }: PageProps<'/expenses'>)
         <Fold title={`Change a type, ${count(types.length, 'types')} in the list`} look="link">
           <ul className="list">{types.map((t) => (
             <li key={t.id}>
-              <div className="line"><span><b>{t.name}</b>{!t.active && <> <span className="tag agreed">Switched off</span></>}</span>{t.limit != null && <span>Up to {money(t.limit)} {t.per === 'day' ? 'a day' : 'each time'}</span>}</div>
+              <div className="line"><span><b>{t.name}</b>{!t.active && <> <span className="tag agreed">Switched off</span></>}</span>{!t.inProfit && <span className="quiet">Not a cost in the profit</span>}{t.limit != null && <span>Up to {money(t.limit)} {t.per === 'day' ? 'a day' : 'each time'}</span>}</div>
               <Fold title="Change" look="link"><Form key={JSON.stringify(t)} action={changeTypeAction} hidden={{ id: t.id }} submit="Save type">
-                <div className="fields"><Field label="Name" name="name" value={t.name} />{setsLimit && <><Field label="Limit, Rs" name="limit" numeric value={t.limit ?? undefined} hint="You see every expense above it. Leave empty for none." /><Field label="The limit is for" name="per" empty="Choose" value={t.per ?? undefined} options={[{ value: 'day', text: 'All of one day together' }, { value: 'expense', text: 'Each time' }]} /></>}</div>
+                <div className="fields"><Field label="Name" name="name" value={t.name} />{setsLimit && <><Field label="Limit, Rs" name="limit" numeric value={t.limit ?? undefined} hint="You see every expense above it. Leave empty for none." /><Field label="The limit is for" name="per" empty="Choose" value={t.per ?? undefined} options={[{ value: 'day', text: 'All of one day together' }, { value: 'expense', text: 'Each time' }]} /><Field label="In the profit report" name="inProfit" value={t.inProfit ? 'yes' : 'no'} options={[{ value: 'yes', text: 'A cost of the business' }, { value: 'no', text: 'Not a cost, shown below the profit' }]} /></>}</div>
                 {t.refreshments ? <p className="quiet">The refreshment money goes here, so it can’t be switched off.</p> : <Tick name="active" on={t.active}>It can be chosen for new expenses</Tick>}
               </Form></Fold>
             </li>

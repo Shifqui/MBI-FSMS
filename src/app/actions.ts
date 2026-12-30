@@ -27,9 +27,10 @@ import { addSlip, correctSlip, moveToAccount, paySameDay, removeSlip, unpaySameD
 import { cancelShift, checkShift, markShift, saveShift, unmarkShift } from '@/server/shift-readings';
 import { setShifts } from '@/server/shifts';
 import { addHoliday, changeSetting, removeHoliday } from '@/server/settings';
-import { addNozzle, addPump, correctStartReading, saveFuel, saveTank, startStation, switchOff } from '@/server/station';
+import { addNozzle, addPump, correctStartReading, saveFuel, saveTank, setStartCost, startStation, switchOff } from '@/server/station';
 import { addPerson, changePerson, setLastDay, setPay } from '@/server/staff';
 import { updateAlerts } from '@/server/stock';
+import { saveMessage, setMessageDetails, takeBackMessage } from '@/server/supplier-message';
 import { cancelTaxInvoice, makeTaxInvoice } from '@/server/tax-invoices';
 import { addUser, createFirstOwner, resetPassword, setUserActive, signIn, signOut } from '@/server/users';
 import { currentUser, HOME, setSession, takeSession } from './session';
@@ -203,6 +204,7 @@ export const makeBillAction = async (_: FormState, data: FormData) => act(data, 
 export const taxInvoiceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: `Tax invoice ${await makeTaxInvoice(c, Number(f.id), f.day)} is ready to print.`, next: `/credit/bill/${Number(f.id)}/tax-invoice` }));
 export const cancelTaxInvoiceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: 'Tax invoice cancelled. Its number stays on record.', next: `/credit/bill/${await cancelTaxInvoice(c, Number(f.id), f.reason)}` }));
 export const cancelBillAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: `Bill ${Number(f.id)} is taken out. Its slips go on the next bill.`, next: `/credit/${await cancelBill(c, Number(f.id), f.reason)}` }));
+export const messageDetailsAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setMessageDetails(c, f); return 'Saved. It is in the daily message from now on.'; });
 export const letterheadAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setLetterhead(c, f); return 'Saved. It is printed at the top of the bills.'; });
 
 // Staff
@@ -226,6 +228,12 @@ export const approveSalariesAction = async (_: FormState, data: FormData) => act
 export const takeBackSalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `The salaries of ${monthName((await takeBackSalaries(c, Number(f.id), f.reason)).month)} are back with the manager and can change again.`);
 export const paySalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { names, rupees } = await paySalaries(c, Number(f.id), f); return `${names.length === 1 ? `The salary of ${names[0]} is` : `${names.length} salaries are`} marked as paid, ${money(rupees)}.`; });
 export const cancelSalaryPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelSalaryPayment(c, Number(f.id), f.reason); return 'Payment taken out. It stays on record.'; });
+
+// Reports and the daily message
+
+export const saveMessageAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `The message for ${plainDay((await saveMessage(c, f)).day)} is marked as sent.`);
+export const takeBackMessageAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `The message for ${plainDay((await takeBackMessage(c, Number(f.id))).day)} counts as not sent.`);
+export const startCostAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { fuel, cost } = await setStartCost(c, Number(f.id), f.cost); return `Saved. The ${fuel} in the tank at the start counts at ${money(cost)} a litre.`; });
 
 // Expenses
 
