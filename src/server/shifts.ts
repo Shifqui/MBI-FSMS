@@ -56,7 +56,8 @@ export async function setShifts(ctx: Ctx, pumpId: number, input: Record<string, 
     const used = from && await one(ctx.sql.query<{ day: string }>(
       `select max(d.day)::text as day from stock_day d where d.day >= $2 and (exists (select 1 from meter_entry m where m.stock_day_id = d.id and m.pump_shift_id = $1 and m.replaced_by_id is null and m.cancelled_at is null)
          or exists (select 1 from shift_mark k where k.stock_day_id = d.id and k.pump_shift_id = $1 and k.cancelled_at is null)
-         or exists (select 1 from credit_slip c where c.stock_day_id = d.id and c.pump_shift_id = $1 and c.replaced_by_id is null and c.cancelled_at is null))`, [s.id, from]));
+         or exists (select 1 from credit_slip c where c.stock_day_id = d.id and c.pump_shift_id = $1 and c.replaced_by_id is null and c.cancelled_at is null)
+         or exists (select 1 from customer_payment y where y.stock_day_id = d.id and y.pump_shift_id = $1 and y.cancelled_at is null))`, [s.id, from]));
     if (used && used.day) throw new RuleError(`The shift from ${hours(s)} already has an entry for ${plainDay(used.day)}. Choose ${plainDay(addDays(used.day, 1))} or later.`, { from: 'Choose a later date.' });
     await ctx.sql.query(`update pump_shift set off_from = greatest(coalesce($2::date, '0001-01-01'), coalesce(from_day, '0001-01-01')) where id = $1`, [s.id, from]);
   }

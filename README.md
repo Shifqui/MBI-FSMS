@@ -4,7 +4,7 @@ MBI Fuel Station Management System. It keeps four things for one station:
 
 - **Fuel stock:** what comes in, what goes out through the pumps, and what should be left in each tank.
 - **Sales and cash:** fuel prices, sales in rupees, and the cash and card money of each shift next to what its pumps sold.
-- **Credit customers:** fuel given on credit, bills and payments.
+- **Credit customers:** fuel given on credit, bills, tax invoices, payments and account statements, and people who pay later the same day.
 - **Staff:** who works which shift, attendance, salary advances and salaries, with the money an operator was short.
 
 Stock runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
@@ -26,7 +26,8 @@ Stock runs on meter readings and deliveries only. Neither tank has a dip chart t
 | Enter fuel prices | | Yes | Yes, also for closed days |
 | Confirm deliveries, correct typing mistakes, check the tanks for water, close the day | | Yes | Yes |
 | Adjust stock | | Up to 10 L alone | Yes |
-| Correct a closed day | | Asks the owner | Approves |
+| Correct the money and the credit slips of a closed day | | Yes, and the owner sees it | Yes |
+| Correct anything else of a closed day | | Asks the owner | Approves |
 | Set up tanks, pumps, shift times, fuels and holidays | | Yes | Yes |
 | Change limits and people | | | Yes |
 
@@ -61,7 +62,7 @@ Records are kept in the `.data` folder. To start again, stop the system and dele
 
 ### The first evening
 
-On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel. Under **Credit customers**, add each customer with what they already owe. The owner sets their limits. Under **Staff**, add everyone who works at the station and plan the first week. The owner sets what each person earns.
+On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel. Under **Credit customers**, add each customer with what they already owe and their days to pay. The owner sets their limits. Under **Staff**, add everyone who works at the station and plan the first week. The owner sets what each person earns. For tax invoices, enter the station's VAT number under **Setup**.
 
 ## Values that may still change
 
@@ -73,7 +74,7 @@ The owner changes the limits on the **Limits** page. Tanks, pumps, shift times, 
 - Losses in rupees and the commission, which need the loss checks.
 - Sinhala and Tamil screens for the pump operators.
 - Text messages and ordering.
-- VAT on the bills for credit customers.
+- Discounts for credit customers, and text messages or QR codes for credit sales.
 - Leave requests, income tax, a check of the minimum wage, and the EPF and ETF forms.
 - Expenses, other products, and profit. These parts come next, one by one.
 

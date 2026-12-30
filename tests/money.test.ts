@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { settle, type Unit } from '@/domain/money';
 import { difference, money } from '@/domain/numbers';
 import { closeDay, closingBlockers } from '@/server/closing';
-import { askCorrection, decideCorrection, waitingCorrections } from '@/server/corrections';
+import { askCorrection, correctionsToSee, waitingCorrections } from '@/server/corrections';
 import { cancelMoney, correctMoney, countMoney, countWaitingMoney, enterMoney, ownHandovers, shiftsToHandOver } from '@/server/handovers';
 import { cancelPrice, closedMoney, openMoney, pricesOn, setPrice } from '@/server/money';
 import { correctReading, recordMeterEvent, saveClosing } from '@/server/readings';
-import { moneyReport } from '@/server/reports';
+import { markShortagesSeen, moneyReport, operatorMonths, shortagesToSee } from '@/server/reports';
 import { changeSetting } from '@/server/settings';
 import { cancelShift, markShift, saveShift } from '@/server/shift-readings';
 import { closedDays, openDay, startStation } from '@/server/station';
@@ -224,7 +224,7 @@ describe('readings and money together', () => {
     for (const s of [1, 2, 5, 6]) { w.clock(D1, '21:35'); await w.as(w.manager, (c) => markShift(c, s, { why: 'not_worked' })); }
     await close(w);
     const r = (await moneyReport(manager(), 'week'))!;
-    expect([r.sales, r.cash, r.difference, r.operators]).toEqual([360000, 359000, -1000, [{ id: 0, name: 'Two people together', shifts: 2, short: 1000, over: 0 }]]);
+    expect([r.sales, r.cash, r.difference, r.operators]).toEqual([360000, 359000, -1000, [{ id: 0, name: 'Two people together', shifts: 2, times: 1, short: 1000, over: 0 }]]);
   });
 
   it('a shift with money can’t be marked as not worked, and keeps its money while its readings are entered again', async () => {
@@ -269,16 +269,14 @@ describe('after the close (M9)', () => {
     w.clock(D2, '09:00');
   });
 
-  it('the manager asks for a correction and the owner approves it', async () => {
+  it('the manager corrects a count alone, and the owner sees it', async () => {
     const ask = { kind: 'handover_card' as const, subjectId: 1, value: '10,000', reason: 'A slip was missed' };
     await refused(w.as(w.operator, (c) => askCorrection(c, ask)));
-    expect(await w.as(w.manager, (c) => askCorrection(c, ask))).toEqual({ waiting: true });
-    const [asked] = await waitingCorrections({ ...manager(), user: w.owner });
-    expect(asked.what).toBe('Card total from Test Operator on 1 Dec, Pump 2, 7:00 AM to 11:00 AM');
     const difference = async () => (await closedMoney(manager(), await closedDays(w.db, 1)))[0].difference;
     expect(await difference()).toBe(-80);
-    await w.as(w.owner, (c) => decideCorrection(c, asked.id, true));
-    expect(await difference()).toBe(20);
+    expect(await w.as(w.manager, (c) => askCorrection(c, ask))).toEqual({ waiting: false });
+    expect([await difference(), await waitingCorrections(manager())]).toEqual([20, []]);
+    expect((await correctionsToSee({ ...manager(), user: w.owner })).map((c) => [c.summary, c.reason])).toEqual([['Card total from Test Operator on 1 Dec, Pump 2, 7:00 AM to 11:00 AM: Rs 9,900 to Rs 10,000', 'A slip was missed']]);
   });
 
   it('the owner sees sales, money and each operator’s differences for the same days', async () => {
@@ -287,6 +285,31 @@ describe('after the close (M9)', () => {
     expect(r.fuels.map((f) => [f.fuel, f.litres, f.rupees])).toEqual([['Petrol 92', 400, 160000], ['Auto Diesel', 200, 60000]]);
     expect(r.operators.map((o) => [o.name, o.shifts, o.short, o.over])).toEqual([['Test Operator', 1, 100, 0], ['Second Operator', 1, 0, 20]]);
     expect(r.flagged).toEqual([]);
+  });
+
+  it('the owner sees every shift that was short, also below the limit, until it is ticked off (M7)', async () => {
+    const owner = () => ({ ...manager(), user: w.owner }), seen = await shortagesToSee(owner());
+    await refused(shortagesToSee(manager()));
+    // Rs 100 short is not above the limit. The shift that was Rs 20 over is left out.
+    expect([seen!.upTo, seen!.list.map((x) => [x.day, x.check.difference, x.check.flagged])]).toEqual([D1, [[D1, -100, false]]]);
+    await w.as(w.owner, (c) => markShortagesSeen(c, seen!.upTo));
+    expect(await shortagesToSee(owner())).toBeNull();
+    w.clock(D2, '11:05'); await read(3, [3500], w.operator, D2); await pay(w.operator, [3], 39998);
+    const id = await lastId();
+    await w.as(w.manager, (c) => countMoney(c, id, { cash: 39998, card: 0 }));
+    for (const s of [1, 2, 4, 5, 6]) { w.clock(D2, '21:35'); await w.as(w.manager, (c) => markShift(c, s, { why: 'not_worked' })); }
+    await close(w);
+    expect((await shortagesToSee(owner()))!.list.map((x) => [x.day, x.check.difference])).toEqual([[D2, -2]]);
+  });
+
+  it('shows what each operator was short in a month (M10)', async () => {
+    await refused(operatorMonths({ ...manager(), user: w.operator }, D1.slice(0, 7)));
+    const r = (await operatorMonths(manager(), 'x'))!;
+    expect([r.month, r.months.length, r.months.at(-1)]).toEqual(['2026-12', 6, '2026-07']);
+    expect(r.operators.map((o) => [o.name, o.times, o.short, o.over])).toEqual([['Test Operator', 1, 100, 0], ['Second Operator', 0, 0, 20]]);
+    expect(r.table.map((o) => [o.name, o.short[0], o.short[1]])).toEqual([['Second Operator', 0, 0], ['Test Operator', 100, 0]]);
+    expect(r.shortages.length).toBe(1);
+    expect((await operatorMonths(manager(), '2026-11'))!.shortages).toEqual([]);
   });
 
   it('a corrected meter reading works the sales out again', async () => {
