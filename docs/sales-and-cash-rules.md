@@ -19,6 +19,6 @@ The rules behind the Sales and cash page. The code and the tests use the same nu
 | M8 | Fuel sold after the last reading of a shift counts in the sales of the day, but belongs to no operator. | Guess |
 | M9 | The manager corrects a counting mistake until the day is closed. After that the owner has to approve it. | Guess |
 | M10 | The manager and the owner see the sales and the differences. The operator sees only what they handed over. | Confirmed |
-| | What an operator was short comes off their salary (W15). | The owner answered this on 30 December 2026. Before that, the agreed rule was that nothing is taken from salaries, so it is being asked again. |
+| | What an operator was short comes off their salary (W15). | Confirmed on 30 December 2026. Until then the rule was that nothing is taken from salaries. Which shortages count is still open, so it is switched off. |
 
 Fuel on credit has its own rules, K1 to K12, in [`credit-rules.md`](credit-rules.md). Shifts, attendance and salaries have theirs, W1 to W15, in [`staff-rules.md`](staff-rules.md).

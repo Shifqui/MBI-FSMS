@@ -110,11 +110,11 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   },
   day_allowance_in_salary: {
     label: 'Daily refreshment money with the salary', help: 'On: it is added to the salary. Off: it is given in cash on the day, and the salary only shows it. A change counts for every month whose salaries are not sent yet.',
-    rule: 'W6', status: 'Open', kind: 'switch', value: 'off',
+    rule: 'W6', status: 'Confirmed', kind: 'switch', value: 'off',
   },
   short_from_salary: {
     label: 'Take money short off the salary', help: 'On: what an operator was short in the month is taken off their salary. Off: the salaries leave it out. A change counts for every month whose salaries are not sent yet.',
-    rule: 'W15', status: 'Open', kind: 'switch', value: 'on',
+    rule: 'W15', status: 'Open', kind: 'switch', value: 'off',
   },
   advance_limit_rupees: {
     label: 'Advance the manager can give alone', help: 'What one person can take in the first days of a month. The owner approves anything above this.',

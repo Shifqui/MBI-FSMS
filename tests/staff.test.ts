@@ -103,11 +103,11 @@ const allPay = async () => { await setsPay(kamal); await setsPay(nimal, { kind: 
 const plan = (cells: Record<string, unknown>, day = D1, who = w.manager) => w.as(who, (c) => savePlan(c, { monday: mondayOf(day), ...cells }));
 const marks = (day: string, input: Record<string, unknown>, who = w.manager) => w.as(who, (c) => saveAttendance(c, { day, ...input }));
 const send = (who = w.manager, month = DEC) => w.as(who, (c) => sendSalaries(c, month));
-/** For everything that has nothing to do with money short, so that the days of the month don’t have to be closed */
-const withoutShort = () => w.as(w.owner, (c) => changeSetting(c, 'short_from_salary', null, 'off'));
+/** W15: switched off, the days of the month don’t have to be closed before the salaries are sent */
+const takeShort = (value: 'on' | 'off') => w.as(w.owner, (c) => changeSetting(c, 'short_from_salary', null, value));
 /** Kamal works the mornings of Pump 1 on two days, Nimal one peak shift on Pumps 2 and 3, and Sunil one day. Everything is marked, and it is January. */
 const december = async () => {
-  await withoutShort();
+  await takeShort('off');
   await allPay();
   await plan({ [`shift_${D1}_1`]: kamal, [`shift_${D2}_1`]: kamal, [`shift_${D1}_3`]: nimal, [`shift_${D1}_5`]: nimal, [`day_${D1}_${sunil}`]: 'on' });
   w.clock(D2, '20:00');
@@ -415,6 +415,7 @@ describe('money short at the pumps (W15)', () => {
     await withoutShifts(w);
     kamal = await person({ name: 'Kamal', userId: w.operator.id });
     await setsPay(kamal, { epf: 'no' });
+    await takeShort('on');
     w.clock(DAY, '21:50');
     await readAll(w, 1100, 2000, 3000, 4000);
     const { id } = (await openDay(w.db))!;
@@ -445,12 +446,12 @@ describe('money short at the pumps (W15)', () => {
 
   it('stays out of the salaries when the owner switches it off, also later', async () => {
     await lastDay(39800);
-    await withoutShort();
+    await takeShort('off');
     w.clock(JAN, '08:00');
     expect((await salaryMonth(ctx(), DEC))).toMatchObject({ blockers: [], lines: [{ short: 0, net: 45000 }] });
     await w.as(w.owner, (c) => sendSalaries(c, DEC));
     await w.as(w.manager, async (c) => closeDay(c, (await openDay(c.sql))!.id));
-    await w.as(w.owner, (c) => changeSetting(c, 'short_from_salary', null, 'on'));
+    await takeShort('on');
     expect((await salaryMonth(ctx(), JAN)).lines[0].short).toBe(0);
   });
 });
