@@ -1,21 +1,26 @@
 import { redirect } from 'next/navigation';
-import { can, ROLE_NAMES, type Action } from '@/domain/roles';
+import { can, ROLE_NAMES, type Action, type Role } from '@/domain/roles';
+import { dayOf } from '@/domain/time';
 import { one } from '@/server/context';
 import { countDifferences } from '@/server/checks';
 import { getDb } from '@/server/db';
 import { countWaitingMoney } from '@/server/handovers';
+import { unmarkedDays } from '@/server/roster';
 import { NoticeArea } from '@/ui/form';
 import { Nav } from '@/ui/nav';
 import { signOutAction } from '../actions';
 import { currentUser } from '../session';
 
-const PAGES: { href: string; name: string; action: Action; count?: 'deliveries' | 'approvals' | 'differences' | 'money' }[] = [
+const PAGES: { href: string; name: string; action: Action; only?: Role; count?: 'deliveries' | 'approvals' | 'differences' | 'money' | 'attendance' }[] = [
+  { href: '/readings', name: 'Meter readings', action: 'enterReadings', only: 'operator' },
+  { href: '/my', name: 'My work', action: 'seeOwnWork', only: 'operator' },
   { href: '/overview', name: 'Overview', action: 'approve', count: 'approvals' },
   { href: '/tanks', name: 'Tanks', action: 'seeStock' },
   { href: '/deliveries', name: 'Deliveries', action: 'confirmDelivery', count: 'deliveries' },
   { href: '/closing', name: 'Closing', action: 'closeDay', count: 'differences' },
   { href: '/sales', name: 'Sales and cash', action: 'seeMoney', count: 'money' },
   { href: '/credit', name: 'Credit customers', action: 'manageCredit' },
+  { href: '/staff', name: 'Staff', action: 'manageStaff', count: 'attendance' },
   { href: '/setup', name: 'Setup', action: 'setUp' },
   { href: '/limits', name: 'Limits', action: 'changeLimits' },
   { href: '/people', name: 'People', action: 'manageUsers' },
@@ -28,9 +33,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const db = await getDb();
   const s = (await one(db.query<{ name: string; deliveries: number; approvals: number }>(
     `select name, (select count(*) from delivery where status = 'waiting' and replaced_by_id is null)::int as deliveries,
-       ((select count(*) from stock_adjustment where status = 'waiting') + (select count(*) from correction_request where status = 'waiting'))::int as approvals from station`)))!;
-  const counts = { ...s, differences: can(user.role, 'closeDay') ? await countDifferences(db) : 0, money: can(user.role, 'countMoney') ? await countWaitingMoney(db) : 0 };
-  const pages = PAGES.filter((p) => can(user.role, p.action)).map((p) => ({ href: p.href, name: p.name, count: p.count ? counts[p.count] : 0 }));
+       ((select count(*) from stock_adjustment where status = 'waiting') + (select count(*) from correction_request where status = 'waiting')
+         + (select count(*) from salary_advance where status = 'waiting' and cancelled_at is null) + (select count(*) from salary_run where approved_at is null and cancelled_at is null))::int as approvals from station`)))!;
+  const counts = { ...s, differences: can(user.role, 'closeDay') ? await countDifferences(db) : 0, money: can(user.role, 'countMoney') ? await countWaitingMoney(db) : 0, attendance: can(user.role, 'manageStaff') ? (await unmarkedDays(db, dayOf(new Date()))).length : 0 };
+  const pages = PAGES.filter((p) => can(user.role, p.action) && (!p.only || p.only === user.role)).map((p) => ({ href: p.href, name: p.name, count: p.count ? counts[p.count] : 0 }));
   return (
     <>
       <header className="bar">

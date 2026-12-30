@@ -39,6 +39,17 @@ export function addDays(day: string, n: number): string {
 
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 
+/** A month is its first day: 2026-12-01 */
+export const monthOf = (day: string) => `${day.slice(0, 7)}-01`;
+export const isMonth = (text: unknown): text is string => isDay(text) && text.endsWith('-01');
+export function addMonths(month: string, n: number): string {
+  const d = new Date(`${monthOf(month)}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+export const monthEnd = (month: string) => addDays(addMonths(month, 1), -1);
+export const mondayOf = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+
 export const isSunday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() === 0;
 
 const fmt = (options: Intl.DateTimeFormatOptions) => {
@@ -51,6 +62,8 @@ export const shortDay = fmt({ weekday: 'short', day: 'numeric', month: 'short' }
 export const plainDay = fmt({ day: 'numeric', month: 'short' });
 /** 29 December 2026 */
 export const longDay = fmt({ day: 'numeric', month: 'long', year: 'numeric' });
+/** December 2026 */
+export const monthName = fmt({ month: 'long', year: 'numeric' });
 
 /** 10:05 PM */
 export function clock(time: string): string {
@@ -59,3 +72,5 @@ export function clock(time: string): string {
 }
 /** 29 Dec, 10:05 PM */
 export const moment = (when: Date) => `${plainDay(dayOf(when))}, ${clock(timeOf(when))}`;
+/** 1st, 2nd, 20th */
+export const ordinal = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
