@@ -102,7 +102,7 @@ export default async function Overview({ searchParams }: PageProps<'/overview'>)
         <section className="card">
           <h3>Money short and over, by operator</h3>
           <Table head={['Operator', 'Shifts', 'Short', 'Over']} numeric={[1, 2, 3]} empty="No money has been counted on these days." rows={report.operators.map((o) => ({ key: o.id, cells: [o.name, o.shifts, o.short ? money(o.short) : '0', o.over ? money(o.over) : '0'] }))} />
-          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. {shortFromSalary ? 'What an operator was short comes off their salary.' : 'This only shows the differences. Nothing is taken from anyone’s salary.'}</p>
+          <p className="quiet">One shift is marked when it is out by more than {money(limit)}. {shortFromSalary ? 'When it is short by more than that, all of it comes off the salary.' : 'This only shows the differences. Nothing is taken from anyone’s salary.'}</p>
         </section>
       </div>}
 

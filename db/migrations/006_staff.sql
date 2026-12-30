@@ -104,7 +104,7 @@ create table salary_extra (
 create table salary_run (
   id int generated always as identity primary key,
   month date not null check (extract(day from month) = 1),
-  takes_short boolean not null,                          -- W15: money short at the pumps came off these salaries
+  short_limit numeric check (short_limit >= 0),          -- W15: a shift that was short by more than this came off these salaries. Null: none did.
   sent_by int not null references app_user,
   sent_at timestamptz not null,
   approved_by int references app_user,
