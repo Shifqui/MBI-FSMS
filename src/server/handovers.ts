@@ -4,6 +4,7 @@ import { plainDay } from '@/domain/time';
 import type { Sql } from './db';
 import { audit, need, one, RuleError, text, type Ctx } from './context';
 import { handoversOf, openMoney, type Handover } from './money';
+import { plannedUsers } from './roster';
 import { seenAt } from './shift-readings';
 import { openDays, type Day } from './station';
 
@@ -11,7 +12,7 @@ export type Worker = { id: number; name: string; role: Role };
 /** Everyone who can have worked a shift, operators first */
 export const listWorkers = (sql: Sql) => sql.query<Worker>(`select id, name, role from app_user where active order by (role = 'operator') desc, name`);
 
-/** by: the operator who most likely worked it */
+/** by: the operator who most likely worked it: whoever read its meters, or else the one who was planned for it (W3) */
 export type OpenShift = { key: string; name: string; mine: boolean; by: number | null };
 
 /** M3: the shifts whose money can be handed over now, for each open day. No litres and no rupees, because operators see this list. */
@@ -19,8 +20,9 @@ export async function shiftsToHandOver(ctx: Ctx): Promise<{ day: Day; shifts: Op
   need(ctx, 'handOverMoney');
   const result: { day: Day; shifts: OpenShift[] }[] = [];
   for (const day of await openDays(ctx.sql)) {
-    const { ready } = await openMoney(ctx.sql, day, ctx.now), seen = await seenAt(ctx.sql, day.id);
-    if (ready.length) result.push({ day, shifts: ready.map((r) => ({ ...r, mine: !!seen.get(r.key)?.includes(ctx.user.id), by: seen.get(r.key)?.[0] ?? null })) });
+    const { ready } = await openMoney(ctx.sql, day, ctx.now), seen = await seenAt(ctx.sql, day.id), plan = ready.length ? await plannedUsers(ctx.sql, day.day) : new Map<string, number>();
+    const who = (key: string) => seen.get(key) ?? (plan.has(key) ? [plan.get(key)!] : []);
+    if (ready.length) result.push({ day, shifts: ready.map((r) => ({ ...r, mine: who(r.key).includes(ctx.user.id), by: who(r.key)[0] ?? null })) });
   }
   // An operator who starts work sees their own shift before one that someone else left behind
   return result.sort((a, b) => Number(b.shifts.some((s) => s.mine)) - Number(a.shifts.some((s) => s.mine)));

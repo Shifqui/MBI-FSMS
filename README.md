@@ -1,10 +1,11 @@
 # MBI-FSMS
 
-MBI Fuel Station Management System. It keeps three things for one station:
+MBI Fuel Station Management System. It keeps four things for one station:
 
 - **Fuel stock:** what comes in, what goes out through the pumps, and what should be left in each tank.
 - **Sales and cash:** fuel prices, sales in rupees, and the cash and card money of each shift next to what its pumps sold.
 - **Credit customers:** fuel given on credit, bills, tax invoices, payments and account statements, and people who pay later the same day.
+- **Staff:** who works which shift, attendance, salary advances and salaries, with the money an operator was short.
 
 Stock runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
 
@@ -19,6 +20,9 @@ Stock runs on meter readings and deliveries only. Neither tank has a dip chart t
 | Enter a slip for fuel on credit | Yes | Yes | Yes |
 | See what credit customers owe, make bills, enter payments | | Yes | Yes |
 | Set credit limits | | | Yes |
+| See their own shifts, attendance and salaries | Yes | Yes | Yes |
+| Plan the shifts, mark attendance, give salary advances within the limit, prepare salaries and mark them as paid | | Yes | Yes |
+| Set what people earn, approve larger advances and salaries | | | Yes |
 | Enter fuel prices | | Yes | Yes, also for closed days |
 | Confirm deliveries, correct typing mistakes, check the tanks for water, close the day | | Yes | Yes |
 | Adjust stock | | Up to 10 L alone | Yes |
@@ -27,7 +31,7 @@ Stock runs on meter readings and deliveries only. Neither tank has a dip chart t
 | Set up tanks, pumps, shift times, fuels and holidays | | Yes | Yes |
 | Change limits and people | | | Yes |
 
-The meters of a pump are read when each of its shifts ends. The last reading of each nozzle is its closing reading, and the manager closes the day once every shift has its readings or is marked as having none, and its money is counted. The rules for money are in [`docs/sales-and-cash-rules.md`](docs/sales-and-cash-rules.md), and those for credit in [`docs/credit-rules.md`](docs/credit-rules.md).
+The meters of a pump are read when each of its shifts ends. The last reading of each nozzle is its closing reading, and the manager closes the day once every shift has its readings or is marked as having none, and its money is counted. The rules for money are in [`docs/sales-and-cash-rules.md`](docs/sales-and-cash-rules.md), those for credit in [`docs/credit-rules.md`](docs/credit-rules.md), and those for staff and salaries in [`docs/staff-rules.md`](docs/staff-rules.md).
 
 Every entry, change and approval is kept in an audit trail that nobody can edit.
 
@@ -41,7 +45,7 @@ npm run demo
 npm run dev
 ```
 
-`npm run demo` fills in 4 weeks of made-up days and prints a password for the sample owner, manager and three operators (`operator`, `operator2` and `operator3`). Then open http://localhost:3000.
+`npm run demo` fills in 4 weeks of made-up days, with staff and the salaries of last month, and prints a password for the sample owner, manager and three operators (`operator`, `operator2` and `operator3`). Then open http://localhost:3000.
 
 Records are kept in the `.data` folder. To start again, stop the system and delete that folder. To try it with an empty station, leave out `npm run demo`: the first page creates the owner's account.
 
@@ -58,7 +62,7 @@ Records are kept in the `.data` folder. To start again, stop the system and dele
 
 ### The first evening
 
-On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel. Under **Credit customers**, add each customer with what they already owe and their days to pay. The owner sets their limits. For tax invoices, enter the station's VAT number under **Setup**.
+On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel. Under **Credit customers**, add each customer with what they already owe and their days to pay. The owner sets their limits. Under **Staff**, add everyone who works at the station and plan the first week. The owner sets what each person earns. For tax invoices, enter the station's VAT number under **Setup**.
 
 ## Values that may still change
 
@@ -71,7 +75,8 @@ The owner changes the limits on the **Limits** page. Tanks, pumps, shift times, 
 - Sinhala and Tamil screens for the pump operators.
 - Text messages and ordering.
 - Discounts for credit customers, and text messages or QR codes for credit sales.
-- Staff records and salaries, expenses, other products, and profit. These parts come next, one by one.
+- Leave requests, income tax, a check of the minimum wage, and the EPF and ETF forms.
+- Expenses, other products, and profit. These parts come next, one by one.
 
 ## Checks
 

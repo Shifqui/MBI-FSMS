@@ -10,7 +10,7 @@ import { pageCtx } from '../../session';
 
 export const metadata = { title: 'Limits' };
 
-const TAGS: Record<Status, string> = { Confirmed: 'Agreed', Proposal: 'Suggested, not agreed yet', Open: 'Not decided yet' };
+const TAGS: Record<Status, string> = { Confirmed: 'Agreed', Proposal: 'Suggested, not agreed yet', Open: 'Not decided yet', Law: 'Set by law' };
 
 export default async function Limits() {
   const ctx = await pageCtx('changeLimits'), rows = await currentSettings(ctx.sql), fuels = await listFuels(ctx.sql);
@@ -27,7 +27,7 @@ export default async function Limits() {
       <div className="head"><h1>Limits</h1><p className="quiet">Only the owner can change these. A change applies from the day it is made, never to earlier days.</p></div>
       <section className="card"><ul className="list">{items.map(({ key, name, spec, fuel, row, value, status }) => (
         <li key={key}>
-          <div className="line"><span><b>{spec.label}{fuel && `, ${fuel.name}`}</b> {status && <span className={status === 'Confirmed' ? 'tag agreed' : 'tag'}>{TAGS[status]}</span>}<br /><span className="quiet">{spec.help}</span></span>
+          <div className="line"><span><b>{spec.label}{fuel && `, ${fuel.name}`}</b> {status && <span className={status === 'Confirmed' || status === 'Law' ? 'tag agreed' : 'tag'}>{TAGS[status]}</span>}<br /><span className="quiet">{spec.help}</span></span>
             <b>{spec.kind === 'time' ? clock(value) : spec.kind === 'switch' ? (value === 'on' ? 'On' : 'Off') : count(value, spec.unit!)}</b></div>
           {row?.changedBy && <span className="quiet">Set by {row.changedBy} on {longDay(row.validFrom)}</span>}
           <Fold title="Change" look="link"><Form action={changeSettingAction} hidden={{ name, ...(fuel ? { fuelId: fuel.id } : {}) }} submit="Save limit">

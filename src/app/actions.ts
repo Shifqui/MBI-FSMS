@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import type { SettingName } from '@/domain/defaults';
 import { difference, exactLitres, litres, money, signedLitres } from '@/domain/numbers';
 import { can } from '@/domain/roles';
-import { plainDay } from '@/domain/time';
+import { monthName, plainDay, shortDay } from '@/domain/time';
 import { addCustomer, cancelBill, cancelPayment, changeCustomer, customerChoices, enterPayment, makeBill, makeDueBills, setCreditLimit, setCustomerActive, setLetterhead, setOldBalance } from '@/server/accounts';
 import { change, RuleError, type Ctx } from '@/server/context';
 import { getDb } from '@/server/db';
@@ -15,6 +15,8 @@ import { checkStart, saveStart, saveWater, settleDifference } from '@/server/che
 import { cancelDelivery, checkArrival, confirmDelivery, correctDelivery, enterDelivery, type ArrivalView } from '@/server/deliveries';
 import { cancelMoney, correctMoney, countMoney, enterMoney, shiftsToHandOver } from '@/server/handovers';
 import { cancelPrice, setPrice } from '@/server/money';
+import { addAttendance, copyWeek, repeatWeek, saveAttendance, savePlan } from '@/server/roster';
+import { addExtra, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, enterAdvance, paySalaries, sendSalaries, takeBackSalaries } from '@/server/salaries';
 import { cancelMeterEvent, checkClosing, correctReading, recordMeterEvent, saveClosing, saveDip, type ReadingCheck } from '@/server/readings';
 import { markShortagesSeen } from '@/server/reports';
 import { addSlip, correctSlip, moveToAccount, paySameDay, removeSlip, unpaySameDay } from '@/server/slips';
@@ -22,6 +24,7 @@ import { cancelShift, checkShift, markShift, saveShift, unmarkShift } from '@/se
 import { setShifts } from '@/server/shifts';
 import { addHoliday, changeSetting, removeHoliday } from '@/server/settings';
 import { addNozzle, addPump, correctStartReading, saveFuel, saveTank, startStation, switchOff } from '@/server/station';
+import { addPerson, changePerson, setLastDay, setPay } from '@/server/staff';
 import { updateAlerts } from '@/server/stock';
 import { cancelTaxInvoice, makeTaxInvoice } from '@/server/tax-invoices';
 import { addUser, createFirstOwner, resetPassword, setUserActive, signIn, signOut } from '@/server/users';
@@ -197,6 +200,28 @@ export const taxInvoiceAction = async (_: FormState, data: FormData) => act(data
 export const cancelTaxInvoiceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: 'Tax invoice cancelled. Its number stays on record.', next: `/credit/bill/${await cancelTaxInvoice(c, Number(f.id), f.reason)}` }));
 export const cancelBillAction = async (_: FormState, data: FormData) => act(data, async (c, f) => ({ ok: `Bill ${Number(f.id)} is taken out. Its slips go on the next bill.`, next: `/credit/${await cancelBill(c, Number(f.id), f.reason)}` }));
 export const letterheadAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await setLetterhead(c, f); return 'Saved. It is printed at the top of the bills.'; });
+
+// Staff
+
+export const addPersonAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await addPerson(c, f); return { ok: `${p.name} is in the staff list. ${can(c.user.role, 'setPay') ? 'Set the pay next.' : 'The owner sets the pay next.'}`, next: `/staff/${p.id}` }; });
+export const changePersonAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await changePerson(c, Number(f.id), f); return 'Details saved.'; });
+export const lastDayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await setLastDay(c, Number(f.id), f.leftOn); return p.leftOn ? `Saved. ${p.name} is out of the plan after ${plainDay(p.leftOn)}.${p.account ? ' The owner can switch off their account on the People page.' : ''}` : `${p.name} works here again.`; });
+export const setPayAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const p = await setPay(c, Number(f.id), f); return `The pay of ${p.name} counts from ${monthName(p.from)}.`; });
+export const savePlanAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { changed } = await savePlan(c, f); return changed ? 'Plan saved.' : 'Nothing was changed.'; });
+export const copyWeekAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { filled } = await copyWeek(c, f.monday); return `${filled === 1 ? 'One shift is' : `${filled} shifts are`} filled in from the week before.`; });
+export const repeatWeekAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { filled, upTo } = await repeatWeek(c, f); return `${filled === 1 ? 'One shift is' : `${filled} shifts are`} filled in, up to ${plainDay(upTo)}.`; });
+export const saveAttendanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { day, saved } = await saveAttendance(c, f); return saved ? `Attendance of ${shortDay(day)} saved.` : 'Nothing was changed.'; });
+export const addAttendanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { name, day } = await addAttendance(c, f); return `${name} is added to ${shortDay(day)}.`; });
+export const enterAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const a = await enterAdvance(c, f); return a.why ? `Sent to the owner. ${a.why} The ${money(a.rupees)} for ${a.name} counts when the owner approves it.` : `Saved. ${money(a.rupees)} is taken off the next salary of ${a.name}.`; });
+export const decideAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await decideAdvance(c, Number(f.id), f.decision === 'approve'); return f.decision === 'approve' ? 'Advance approved. It is taken off the next salary.' : 'Advance refused.'; });
+export const cancelAdvanceAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelAdvance(c, Number(f.id), f.reason); return 'Advance taken out. It stays on record.'; });
+export const addExtraAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { name } = await addExtra(c, f); return `Saved. The salary of ${name} is worked out again.`; });
+export const cancelExtraAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelExtra(c, Number(f.id)); return 'Taken out. It stays on record.'; });
+export const sendSalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { waiting, month } = await sendSalaries(c, f.month); return waiting ? `The salaries of ${monthName(month)} are sent to the owner. They can be paid once the owner approves them.` : `The salaries of ${monthName(month)} are approved and can be paid.`; });
+export const approveSalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `The salaries of ${monthName((await approveSalaries(c, Number(f.id))).month)} are approved and can be paid.`);
+export const takeBackSalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => `The salaries of ${monthName((await takeBackSalaries(c, Number(f.id), f.reason)).month)} are back with the manager and can change again.`);
+export const paySalariesAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { const { names, rupees } = await paySalaries(c, Number(f.id), f); return `${names.length === 1 ? `The salary of ${names[0]} is` : `${names.length} salaries are`} marked as paid, ${money(rupees)}.`; });
+export const cancelSalaryPaymentAction = async (_: FormState, data: FormData) => act(data, async (c, f) => { await cancelSalaryPayment(c, Number(f.id), f.reason); return 'Payment taken out. It stays on record.'; });
 
 // Setup and limits
 
