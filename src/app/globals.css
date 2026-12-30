@@ -25,7 +25,7 @@ button, input, select { font: inherit; color: inherit; }
 .nav a { display: flex; align-items: center; gap: 8px; min-height: 48px; border-bottom: 4px solid transparent; padding-top: 4px; font-weight: 600; font-size: 17px; color: var(--quiet); text-decoration: none; }
 .nav a[aria-current] { color: var(--ink); border-color: var(--main); }
 .nav .count { background: var(--low); color: var(--ink); font-weight: 700; font-size: 14px; min-width: 22px; height: 22px; line-height: 22px; border-radius: 99px; text-align: center; }
-.page { max-width: 1160px; margin: 0 auto; padding: 24px 20px 56px; display: flex; flex-direction: column; gap: 18px; }
+.page { max-width: 1160px; margin: 0 auto; padding: 24px 20px 84px; display: flex; flex-direction: column; gap: 18px; }
 .page.phone { max-width: 470px; }
 .head { display: flex; flex-direction: column; gap: 4px; }
 .notice { background: var(--info); border-radius: 10px; padding: 12px 16px; font-weight: 600; }
@@ -89,4 +89,4 @@ button, input, select { font: inherit; color: inherit; }
 .plot .bars i { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: calc(100% - 2px); max-width: 24px; background: var(--fuel); border-radius: 4px 4px 0 0; } .plot .bars small { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding-top: 6px; font-size: 14px; line-height: 17px; color: var(--quiet); white-space: nowrap; }
 .plot .tip { position: absolute; bottom: calc(100% + 6px); background: var(--ink); color: #fff; border-radius: 8px; padding: 6px 11px; font-size: 14px; white-space: nowrap; pointer-events: none; } .plot .tip b { font-size: 16px; }
 
-@media (max-width: 560px) { .page { padding: 18px 14px 44px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } }
+@media (max-width: 560px) { .page { padding: 18px 14px 80px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } }

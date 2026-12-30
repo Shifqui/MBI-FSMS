@@ -9,3 +9,7 @@
 # Only the live system may have DATABASE_URL, so only its build brings the database up to date.
 [context.production]
   command = "npm run migrate && npm run build"
+
+# Runs the pages on Netlify. An uploaded copy of the system does not get it by itself, and then no page opens.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
