@@ -1,0 +1,11 @@
+# Settings for running the system on Netlify. See "On Netlify" in the README.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Only the live system may have DATABASE_URL, so only its build brings the database up to date.
+[context.production]
+  command = "npm run migrate && npm run build"

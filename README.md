@@ -41,6 +41,12 @@ Records are kept in the `.data` folder. To start again, stop the system and dele
 3. Run `npm run migrate`, then `npm run build` and `npm start`. Run `npm run migrate` again after every update.
 4. Put it behind an `https` address, and back the database up every day.
 
+### On Netlify
+
+`netlify.toml` has the build settings, and the build of the live system runs `npm run migrate` by itself. Set `DATABASE_URL` and `SETUP_CODE` in Netlify as secret values for the **Production** context only. Otherwise the build of a pull request could reach the real records. Netlify's free plan runs in Ohio, so create the database in the same region (`aws-us-east-2` at Neon) and use its pooled address.
+
+### The first evening
+
 On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day.
 
 ## Values that may still change
