@@ -92,7 +92,7 @@ button, input, select { font: inherit; color: inherit; }
 @media (max-width: 560px) { .page { padding: 18px 14px 80px; } .card { padding: 16px; } .bar { padding: 8px 14px; } .nav ul { padding: 0 14px; gap: 0 18px; } .hero { font-size: 40px; } td.roomy:not(:empty) { min-width: 190px; } }
 
 /* A bill, on the screen and on paper */
-/* A tax invoice, with lines around its parts like the station's own */
+/* A bill or a tax invoice, with lines around its parts like the station's own */
 .tax h1 { text-align: center; } .tax .sides { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); margin-top: -8px; } .tax .sides > * { padding: 7px 10px; margin: 0; } .tax .sides > * + * { border-left: 1px solid var(--ink); } .tax .sides > div { display: flex; flex-direction: column; gap: 5px; } .tax .sign { border-top: 1px solid var(--ink); margin-top: 64px; padding-top: 6px; width: 220px; }
 @media screen and (max-width: 560px) { .tax .sides { grid-template-columns: 1fr; } .tax .sides > * + * { border-left: 0; border-top: 1px solid var(--ink); } }
 .bill .line { align-items: flex-start; } .bill .line > :last-child { text-align: right; }

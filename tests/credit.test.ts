@@ -456,6 +456,8 @@ describe('tax invoices (K15)', () => {
     expect(taxNumber('2026-07-01', 'BR03', 1)).toBe('26JUL_BR03_0001');
     // The total stays exact, also when the rounded unit price times the litres is a little less
     expect(withoutVat([{ fuel: 'Auto Diesel', litres: 3000.5, price: 382, rupees: 1146191 }], 18)).toEqual({ lines: [{ fuel: 'Auto Diesel', litres: 3000.5, price: 323.73, rupees: 971348.31 }], net: 971348.31, vat: 174842.69, total: 1146191 });
+    // A bill has the same lines at the pump price
+    expect(withoutVat([{ fuel: 'Petrol 92', litres: 10, price: 414, rupees: 4140 }, { fuel: 'Petrol 92', litres: 12.08, price: 414, rupees: 5000 }], 0)).toEqual({ lines: [{ fuel: 'Petrol 92', litres: 22.08, price: 414, rupees: 9140 }], net: 9140, vat: 0, total: 9140 });
     expect([inWords(1146191), inWords(20015.5), inWords(0.05)]).toEqual(['Rupees One Million One Hundred Forty Six Thousand One Hundred Ninety One Only', 'Rupees Twenty Thousand Fifteen and Cents Fifty Only', 'Rupees Zero and Cents Five Only']);
   });
 

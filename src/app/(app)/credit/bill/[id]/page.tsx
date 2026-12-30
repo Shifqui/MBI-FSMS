@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { withoutVat } from '@/domain/credit';
 import { exactLitres, money, round2 } from '@/domain/numbers';
 import { dayOf, longDay, plainDay } from '@/domain/time';
 import { findBill, letterhead } from '@/server/accounts';
 import { taxInvoiceNeeds } from '@/server/tax-invoices';
 import { Field, Form } from '@/ui/form';
+import { cents, Invoice } from '@/ui/invoice';
 import { Facts, Fold, Table } from '@/ui/parts';
 import { PrintButton } from '@/ui/print-button';
 import { cancelBillAction, taxInvoiceAction } from '../../../../actions';
@@ -16,24 +18,25 @@ export const metadata = { title: 'Bill' };
 export default async function BillPage({ params }: PageProps<'/credit/bill/[id]'>) {
   const ctx = await pageCtx('manageCredit'), id = Number((await params).id), found = Number.isInteger(id) && id > 0 && id < 2 ** 31 ? await findBill(ctx, id) : null;
   if (!found) notFound();
-  const { bill, customer, slips } = found, needs = await taxInvoiceNeeds(ctx, customer), top = await letterhead(ctx.sql), fuels = [...Map.groupBy(slips, (s) => s.fuel)].map(([fuel, list]) => ({ fuel, litres: round2(list.reduce((a, s) => a + s.litres, 0)), rupees: round2(list.reduce((a, s) => a + s.rupees!, 0)) }));
+  const { bill, customer, slips } = found, needs = await taxInvoiceNeeds(ctx, customer), top = await letterhead(ctx.sql),
+    lines = withoutVat(slips.map((s) => ({ ...s, price: s.price!, rupees: s.rupees! })), 0).lines;
   return (
     <>
       <div className="buttons noprint"><PrintButton>Print or save as PDF</PrintButton><Link className="button secondary" href={`/credit/${customer.id}`}>Back to {customer.name}</Link></div>
       {!top.address && <p className="card noprint">The bill has no address or phone number of the station yet. <span><Link href="/setup">Enter them in Setup</Link></span></p>}
-      <article className="card bill">
-        <div className="line"><div><h1>{top.name}</h1>{top.address && <p>{top.address}</p>}{top.phone && <p>{top.phone}</p>}</div><div><h2>Bill {bill.id}</h2><p>{longDay(dayOf(bill.madeAt))}</p></div></div>
-        <div className="rule"><p className="quiet">To</p><p><b>{customer.name}</b></p>{customer.person && <p>{customer.person}</p>}{customer.address && <p>{customer.address}</p>}</div>
-        <p>Fuel on credit from {longDay(bill.from)} to {longDay(bill.upTo)}</p>
-        <Table head={['Day', 'Slip', 'Vehicle and receiver', 'Fuel', 'Litres', 'Price', 'Amount']} numeric={[4, 5, 6]} rows={[
-          ...slips.map((s) => ({ key: s.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(s.day)}</span>, s.slipNo, <span key="v">{s.vehicle ?? 'No number plate'}{s.receiver && <><br /><span className="quiet">{s.receiver}</span></>}</span>, s.fuel, exactLitres(s.litres), money(s.price!), money(s.rupees!)] })),
-          { key: 'sum', total: true, cells: ['Total', '', '', '', '', '', money(bill.rupees)] },
-        ]} />
-        <Facts wide items={[
-          ...(fuels.length > 1 ? fuels.map((f) => [`${f.fuel}, ${exactLitres(f.litres)}`, money(f.rupees)] as [string, string]) : []),
-          ...(bill.left !== bill.rupees ? [[`Paid by ${longDay(dayOf(ctx.now))}`, money(round2(bill.rupees - bill.left))] as [string, string]] : []),
-          [<b key="p">{bill.left ? 'To pay' : 'Left to pay'}</b>, <b key="v">{money(bill.left)}</b>], ...(bill.left ? [['Please pay by', longDay(bill.dueOn)] as [string, string]] : []),
-        ]} />
+      <article className="card bill tax">
+        <Invoice title="BILL" facts={[['Date of Bill', longDay(dayOf(bill.madeAt))], ['Bill No.', String(bill.id)]]} seller={{ name: top.name, address: top.address, phone: top.phone }} buyer={{ name: customer.name, person: customer.person, address: customer.address, phone: customer.phone }} supplied={bill.from === bill.upTo ? longDay(bill.upTo) : `${longDay(bill.from)} to ${longDay(bill.upTo)}`} place={top.supplyPlace} total={bill.rupees}>
+          <Table head={['Description of Goods or Services', 'Quantity', 'Unit Price', 'Amount (Rs.)']} numeric={[1, 2, 3]} rows={lines.map((l, i) => ({ key: i, cells: [l.fuel, exactLitres(l.litres), cents(l.price), cents(l.rupees)] }))} />
+          <Facts wide items={[
+            [<b key="t">Total Amount (Rs.)</b>, <b key="s">{cents(bill.rupees)}</b>],
+            ...(bill.left !== bill.rupees ? [[`Paid by ${longDay(dayOf(ctx.now))}`, cents(round2(bill.rupees - bill.left))], ['Left to pay', cents(bill.left)]] as [string, string][] : []),
+            ...(bill.left ? [['Please pay by', longDay(bill.dueOn)] as [string, string]] : []),
+          ]} />
+        </Invoice>
+        <h2>Slips on this bill</h2>
+        <Table head={['Day', 'Slip', 'Vehicle and receiver', 'Fuel', 'Litres', 'Amount']} numeric={[4, 5]} rows={slips.map((s) => ({
+          key: s.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(s.day)}</span>, s.slipNo, <span key="v">{s.vehicle ?? 'No number plate'}{s.receiver && <><br /><span className="quiet">{s.receiver}</span></>}</span>, s.fuel, exactLitres(s.litres), money(s.rupees!)],
+        }))} />
       </article>
       <section className="card noprint">
         <h2>Tax invoice</h2>

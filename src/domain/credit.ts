@@ -35,7 +35,7 @@ export function billUpTo(payDays: number, oldest: string | undefined, last: stri
 }
 
 export type VatLine = { fuel: string; litres: number; /** Both without VAT */ price: number; rupees: number };
-/** K15: the pump price already holds the VAT, so it is taken out of each amount. The total is the total of the bill. */
+/** K15: the pump price already holds the VAT, so it is taken out of each amount. The total is the total of the bill. With 0 percent, it only adds up the slips for each fuel and price. */
 export function withoutVat(slips: { fuel: string; litres: number; price: number; rupees: number }[], percent: number): { lines: VatLine[]; net: number; vat: number; total: number } {
   const part = 1 + percent / 100, sum = (list: number[]) => round2(list.reduce((a, v) => a + v, 0));
   const lines = [...Map.groupBy(slips, (s) => `${s.fuel} ${s.price}`).values()].map((list): VatLine => ({ fuel: list[0].fuel, litres: sum(list.map((s) => s.litres)), price: round2(list[0].price / part), rupees: round2(sum(list.map((s) => s.rupees)) / part) }));
