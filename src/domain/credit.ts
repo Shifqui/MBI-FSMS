@@ -44,8 +44,20 @@ export function withoutVat(slips: { fuel: string; litres: number; price: number;
 }
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-/** K15: 26DEC_FS1_12, the form the tax office asks for */
-export const taxNumber = (day: string, code: string, serial: number) => `${day.slice(2, 4)}${MONTHS[Number(day.slice(5, 7)) - 1]}_${code}_${serial}`;
+/** K15: 26DEC_MBI_0012, the form the tax office asks for */
+export const taxNumber = (day: string, code: string, serial: number) => `${day.slice(2, 4)}${MONTHS[Number(day.slice(5, 7)) - 1]}_${code}_${String(serial).padStart(4, '0')}`;
+
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+const words = (n: number): string[] => {
+  for (const [size, name] of [[1e9, 'Billion'], [1e6, 'Million'], [1000, 'Thousand'], [100, 'Hundred']] as const) if (n >= size) return [...words(Math.floor(n / size)), name, ...words(n % size)];
+  return n < 20 ? (n ? [ONES[n]] : []) : [TENS[Math.floor(n / 10)], ...words(n % 10)];
+};
+/** K15: Rupees One Thousand Two Hundred and Cents Fifty Only */
+export function inWords(rupees: number): string {
+  const all = Math.round(rupees * 100), cents = words(all % 100);
+  return ['Rupees', ...(all < 100 ? ['Zero'] : words(Math.floor(all / 100))), ...(cents.length ? ['and Cents', ...cents] : []), 'Only'].join(' ');
+}
 
 export type PayMethod = 'cash' | 'cheque' | 'card' | 'bank';
 export const PAY_METHODS: Record<PayMethod, string> = { cash: 'Cash', cheque: 'Cheque', card: 'Card', bank: 'Bank transfer' };

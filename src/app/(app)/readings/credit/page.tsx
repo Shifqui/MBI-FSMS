@@ -29,7 +29,7 @@ export default async function CreditSlip() {
         </section>
         <section className="card">
           <h2>Enter a credit slip</h2>
-          {!places.length ? <p>No shift is running now. A slip is entered during its shift, before the money is handed over.</p> : <Form action={enterSlipAction} submit="Save slip">{place}<SlipFields customers={named} /></Form>}
+          {!places.length ? <p>No shift is running now. A slip is entered during its shift, before the money is handed over.</p> : <Form action={enterSlipAction} submit="Save slip"><SlipFields customers={named} place={place} /></Form>}
           {!manages && <p className="quiet">Enter every slip before you hand over the money, and give the slips to the manager with it.</p>}
         </section>
       </>}
@@ -37,7 +37,7 @@ export default async function CreditSlip() {
         <h2>Pays later today</h2>
         <p>For three-wheelers, bikes, buses and vans that come back to pay on the same day. They don’t need a slip from the book.</p>
         {unpaid.length > 0 && <><h3>Still have to pay</h3><UnpaidList slips={unpaid} places={into} customers={manages ? customers : null} /></>}
-        {places.length > 0 ? <Fold title="Enter fuel to be paid later today"><Form action={sameDayAction} submit="Save">{place}<SlipFields sameDay /></Form></Fold> : <p className="quiet">No shift is running now.</p>}
+        {places.length > 0 ? <Fold title="Enter fuel to be paid later today"><Form action={sameDayAction} submit="Save"><SlipFields sameDay place={place} /></Form></Fold> : <p className="quiet">No shift is running now.</p>}
       </section>
       {slips.length > 0 && <section className="card">
         <h2>What you entered</h2>
@@ -54,7 +54,7 @@ export default async function CreditSlip() {
         <h2>A slip of a closed day</h2>
         <p>For a slip that was found after its day was closed. The money of that shift is worked out again{isOwner ? '.' : ', and the owner sees the slip.'}</p>
         <Fold title="Enter it"><Form action={lateSlipAction} submit="Save slip"><div className="fields">
-          <Field label="Day, pump and fuel" name="place" empty="Choose" options={late.map((p) => ({ value: p.value, text: p.text }))} /><SlipFields customers={customers} /><Field label="Why it is late" name="reason" />
+          <SlipFields customers={customers} place={<Field label="Day, pump and fuel" name="place" empty="Choose" options={late.map((p) => ({ value: p.value, text: p.text }))} />} /><Field label="Why it is late" name="reason" />
         </div></Form></Fold>
       </section>}
       {manages ? <Link className="button secondary" style={{ alignSelf: 'flex-start' }} href="/credit">Back to Credit customers</Link> : <Link className="button secondary" href="/readings">Back to the meter readings</Link>}

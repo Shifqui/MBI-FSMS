@@ -49,7 +49,7 @@ await as(manager, (c) => startStation(c, { asOf, values: { 'tank-1': 6800, 'tank
 for (const [fuelId, rupees, from] of [[1, 424, 1], [2, 390, 1], [1, 414, 15]]) await as(manager, (c) => setPrice(c, { fuelId, rupees, from: addDays(asOf, from) }));
 
 // Customers on credit. The names are invented. Each one buys the same fuel most days: the first at Pump 1 in the morning, the others at Pump 3 or Pump 2.
-await as(manager, (c) => setLetterhead(c, { address: 'Sample Road, Sample Town', phone: '000 000 0000', vatNo: '000000001-7000' }));
+await as(manager, (c) => setLetterhead(c, { address: 'Sample Road, Sample Town', phone: '000 000 0000', vatNo: '000000001-7000', lastInvoice: 14, supplyPlace: 'Sample Town' }));
 const customers = [
   { name: 'Sample Transport', limit: 400000, pumpId: 3, fuelId: 2, litres: 60, vehicles: ['LX-0001', 'LX-0002', 'LX-0003'], often: 0.8, payDays: 15 },
   { name: 'Sample District Office', limit: 250000, pumpId: 1, fuelId: 2, litres: 35, vehicles: ['WP-0010', 'WP-0011'], often: 0.5, payDays: 30 },
@@ -106,7 +106,7 @@ for (let d = 1; d <= DAYS; d++) {
   for (const x of customers) {
     if (random() > x.often) continue;
     const s = shifts.find((y) => y.pumpId === x.pumpId)!, litres = round1(x.litres * (0.7 + random() * 0.6)), vehicle = x.vehicles[Math.floor(random() * x.vehicles.length)];
-    events.push({ minute: minutesOf(s.starts) + 30 + Math.floor(random() * 180), run: () => as(worker(s), (c) => addSlip(c, { place: `${day}_${keyOf(s.pumpId, s.id)}_${x.fuelId}`, customerId: ids.get(x.name), vehicle, noPlate: vehicle ? '' : 'on', driver: DRIVERS[slipNo % DRIVERS.length], slipNo: String(slipNo++), litres })) });
+    events.push({ minute: minutesOf(s.starts) + 30 + Math.floor(random() * 180), run: () => as(worker(s), (c) => addSlip(c, { place: `${day}_${keyOf(s.pumpId, s.id)}_${x.fuelId}`, customerId: ids.get(x.name), vehicle, noPlate: vehicle ? '' : 'on', receiver: DRIVERS[slipNo % DRIVERS.length], slipNo: String(slipNo++), litres })) });
   }
   // A three-wheeler takes fuel in the morning, and pays the evening operator of the same pump
   const [morning, evening] = shifts.filter((y) => y.pumpId === 1), amount = 500 * (1 + Math.floor(random() * 4));
@@ -139,7 +139,7 @@ for (let d = 1; d <= DAYS; d++) {
     if (b.left > 0 && daysBetween(dayOf(b.madeAt), day) === 5) await as(manager, (c) => enterPayment(c, a.id, { what: `bill-${b.id}`, rupees: b.left, paidOn: day, ...(a.name === 'Sample Transport' ? { method: 'cheque', reference: '004512' } : { method: 'bank' }) }));
   }
   if (d === DAYS - 2) await as(owner, (c) => markShortagesSeen(c, day));
-  if (d === DAYS) await as(manager, (c) => enterLateSlip(c, { place: `${day}_${keyOf(3, first3.id)}_2`, customerId: ids.get('Sample Transport'), vehicle: 'LX-0002', driver: 'Second Driver', slipNo: String(slipNo++), litres: FORGOTTEN, reason: 'The slip was found in the drawer' }));
+  if (d === DAYS) await as(manager, (c) => enterLateSlip(c, { place: `${day}_${keyOf(3, first3.id)}_2`, customerId: ids.get('Sample Transport'), vehicle: 'LX-0002', receiver: 'Second Driver', slipNo: String(slipNo++), litres: FORGOTTEN, reason: 'The slip was found in the drawer' }));
   const low = new Set((await openAlerts(db)).map((a) => a.tankId));
   for (const l of await tankLevels({ sql: db, now })) if (low.has(l.tank.id)) due[l.tank.id] ??= l.check.arrives;
 }

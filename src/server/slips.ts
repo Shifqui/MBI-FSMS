@@ -18,7 +18,7 @@ export type Slip = {
   id: number; /** Null for someone who pays the same day (K13) */ customerId: number | null; customer: string; dayId: number; day: string; closed: boolean;
   /** The shift it was given in, as keyOf() writes it, and in words */
   key: string; shift: string;
-  fuelId: number; fuel: string; /** Null for a vehicle without a number plate */ vehicle: string | null; driver: string | null; slipNo: string | null; litres: number;
+  fuelId: number; fuel: string; /** Null for a vehicle without a number plate */ vehicle: string | null; receiver: string | null; slipNo: string | null; litres: number;
   /** The rupees on the slip, when it says an amount */
   fixed: number | null;
   /** The price of the day, and what the slip comes to. Null while the day has no price for the fuel. */
@@ -33,7 +33,7 @@ export type Slip = {
 const ON_BILL = 'from bill_line l join bill b on b.id = l.bill_id where l.credit_slip_id = s.id and b.cancelled_at is null';
 const PRICE = 'select rupees::float8 as rupees from fuel_price where fuel_id = $1 and from_day <= $2 and replaced_by_id is null and cancelled_at is null order by from_day desc limit 1';
 const SLIP = `select s.id, s.customer_id as "customerId", coalesce(c.name, s.person) as customer, d.id as "dayId", d.day::text as day, d.closed_at is not null as closed, s.pump_id || '-' || coalesce(s.pump_shift_id, 0) as key, p.name as pump, x.starts, x.ends,
-    s.fuel_id as "fuelId", f.name as fuel, s.vehicle, s.driver, s.slip_no as "slipNo", s.litres::float8 as litres, s.rupees::float8 as fixed, r.rupees::float8 as price, s.status, s.entered_by as "enteredById", u.name as "enteredBy", s.entered_at as "enteredAt", (select b.id ${ON_BILL}) as "billId", y.paid
+    s.fuel_id as "fuelId", f.name as fuel, s.vehicle, s.receiver, s.slip_no as "slipNo", s.litres::float8 as litres, s.rupees::float8 as fixed, r.rupees::float8 as price, s.status, s.entered_by as "enteredById", u.name as "enteredBy", s.entered_at as "enteredAt", (select b.id ${ON_BILL}) as "billId", y.paid
   from credit_slip s left join customer c on c.id = s.customer_id join stock_day d on d.id = s.stock_day_id join pump p on p.id = s.pump_id left join pump_shift x on x.id = s.pump_shift_id join fuel f on f.id = s.fuel_id join app_user u on u.id = s.entered_by
   left join lateral (select rupees from fuel_price where fuel_id = s.fuel_id and from_day <= d.day and replaced_by_id is null and cancelled_at is null order by from_day desc limit 1) r on true
   left join lateral (select json_build_object('id', m.id, 'rupees', m.rupees::float8, 'method', m.method, 'by', e.name, 'byId', e.id, 'key', m.pump_id || '-' || coalesce(m.pump_shift_id, 0), 'dayId', m.stock_day_id) as paid
@@ -110,23 +110,23 @@ export async function latePlaces(ctx: Ctx): Promise<Place[]> { need(ctx, 'manage
 // Entering and correcting
 
 /** customerId is null for someone who pays the same day, and then person is their name (K13) */
-type Typed = { customerId: number | null; person: string | null; vehicle: string | null; driver: string | null; slipNo: string | null; litres: number; fixed: number | null };
+type Typed = { customerId: number | null; person: string | null; vehicle: string | null; receiver: string | null; slipNo: string | null; litres: number; fixed: number | null };
 const clean = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, ' ');
-const asTyped = (s: Slip): Typed => ({ customerId: s.customerId, person: s.customerId == null ? s.customer : null, vehicle: s.vehicle, driver: s.driver, slipNo: s.slipNo, litres: s.litres, fixed: s.fixed });
+const asTyped = (s: Slip): Typed => ({ customerId: s.customerId, person: s.customerId == null ? s.customer : null, vehicle: s.vehicle, receiver: s.receiver, slipNo: s.slipNo, litres: s.litres, fixed: s.fixed });
 
 /** place: where the fuel came from, once that is known. except: the slip that is being corrected. */
 async function typedSlip(ctx: Ctx, input: Record<string, unknown>, sameDay: boolean, place: { fuelId: number; day: string } | null, errors: Record<string, string>, except: Slip | null = null): Promise<Typed> {
-  const customerId = Number(input.customerId) || 0, vehicle = clean(input.vehicle).toUpperCase(), slipNo = clean(input.slipNo).toUpperCase(), driver = clean(input.driver), person = clean(input.person), noPlate = input.noPlate === 'on';
+  const customerId = Number(input.customerId) || 0, vehicle = clean(input.vehicle).toUpperCase(), slipNo = clean(input.slipNo).toUpperCase(), receiver = clean(input.receiver), person = clean(input.person), noPlate = input.noPlate === 'on';
   const line = (field: string, value: string, missing: string, max: number) => { if (!value) errors[field] = missing; else if (value.length > max) errors[field] = `Use ${max} characters or fewer.`; };
   if (sameDay) line('person', person, 'Enter the name.', 60);
   else {
     const customer = await one(ctx.sql.query<{ active: boolean }>('select active from customer where id = $1', [customerId]));
     if (!customer || (!customer.active && except?.customerId !== customerId)) errors.customerId = 'Choose a customer.';
-    line('driver', driver, 'Enter the name of the driver.', 60);
+    line('receiver', receiver, 'Enter the receiver’s name.', 60);
     line('slipNo', slipNo, 'Enter the number on the slip.', 30);
-    // The numbers come from the station's own slip book, so one number is one slip
-    const same = slipNo && (await one(read(ctx.sql, 'and s.customer_id is not null and s.slip_no = $1 and s.id <> $2', [slipNo, except?.id ?? 0])));
-    if (same) errors.slipNo = `Slip ${slipNo} is already in, for ${same.customer} on ${plainDay(same.day)}.`;
+    // The numbers come from the station's own slip book, so one number is one slip. Its petrol and its diesel are entered apart.
+    const same = slipNo && (await read(ctx.sql, 'and s.customer_id is not null and s.slip_no = $1 and s.id <> $2', [slipNo, except?.id ?? 0])).find((s) => !place || s.customerId !== customerId || s.day !== place.day || s.fuelId === place.fuelId);
+    if (same) errors.slipNo = `Slip ${slipNo} is already in, for ${same.customer} on ${plainDay(same.day)}: ${exactLitres(same.litres)} of ${same.fuel}.`;
   }
   if (vehicle && noPlate) errors.vehicle = 'Leave this empty, or take the tick away.';
   else if (!noPlate) line('vehicle', vehicle, 'Enter the vehicle number, or tick that it has none.', 30);
@@ -142,13 +142,13 @@ async function typedSlip(ctx: Ctx, input: Record<string, unknown>, sameDay: bool
     if (amount.litres > most) errors[litres ? 'litres' : 'rupees'] = `This is more than a tank of the station holds, ${roundLitres(most)} L.`;
   }
   if (Object.keys(errors).length || typeof amount === 'string') throw new RuleError('Some details are missing or wrong.', errors);
-  return { customerId: sameDay ? null : customerId, person: sameDay ? person : null, vehicle: vehicle || null, driver: sameDay ? null : driver, slipNo: sameDay ? null : slipNo, litres: amount.litres, fixed: amount.rupees };
+  return { customerId: sameDay ? null : customerId, person: sameDay ? person : null, vehicle: vehicle || null, receiver: sameDay ? null : receiver, slipNo: sameDay ? null : slipNo, litres: amount.litres, fixed: amount.rupees };
 }
 
 async function insertSlip(ctx: Ctx, t: Typed, p: Pick<PlaceRow, 'pumpId' | 'shiftId' | 'fuelId'>, dayId: number, status: Slip['status'], reason: string | null = null): Promise<Slip> {
   const [{ id }] = await ctx.sql.query<{ id: number }>(
-    `insert into credit_slip (customer_id, person, stock_day_id, pump_id, pump_shift_id, fuel_id, vehicle, driver, slip_no, litres, rupees, status, entered_by, entered_at, change_reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning id`,
-    [t.customerId, t.person, dayId, p.pumpId, p.shiftId, p.fuelId, t.vehicle, t.driver, t.slipNo, t.litres, t.fixed, status, ctx.user.id, ctx.now, reason]);
+    `insert into credit_slip (customer_id, person, stock_day_id, pump_id, pump_shift_id, fuel_id, vehicle, receiver, slip_no, litres, rupees, status, entered_by, entered_at, change_reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning id`,
+    [t.customerId, t.person, dayId, p.pumpId, p.shiftId, p.fuelId, t.vehicle, t.receiver, t.slipNo, t.litres, t.fixed, status, ctx.user.id, ctx.now, reason]);
   return (await findSlip(ctx.sql, id))!;
 }
 
@@ -208,7 +208,7 @@ export async function correctSlip(ctx: Ctx, id: number, input: Record<string, un
   if (!reason) errors.reason = 'Write what went wrong.';
   const old = asTyped(s), typed = await typedSlip(ctx, input, s.customerId == null, s, errors, s);
   if ((Object.keys(old) as (keyof Typed)[]).every((k) => typed[k] === old[k])) throw new RuleError('This is what is already on record.');
-  const next = await replaceSlip(ctx, s, typed, reason), facts = (x: Slip) => ({ customer: x.customer, vehicle: x.vehicle, driver: x.driver, slip: x.slipNo, litres: x.litres, rupees: x.rupees });
+  const next = await replaceSlip(ctx, s, typed, reason), facts = (x: Slip) => ({ customer: x.customer, vehicle: x.vehicle, receiver: x.receiver, slip: x.slipNo, litres: x.litres, rupees: x.rupees });
   await audit(ctx, { action: 'credit slip corrected', subject: 'credit_slip', id: next.id, old: facts(s), new: facts(next), reason, summary: `${slipName(next)}: ${exactLitres(next.litres)} of ${next.fuel}` });
 }
 
@@ -277,7 +277,7 @@ export async function moveToAccount(ctx: Ctx, id: number, input: Record<string, 
   need(ctx, 'manageCredit');
   const s = await openSlip(ctx, id);
   if (s.customerId != null) throw new RuleError('This slip is already on an account.');
-  const typed = await typedSlip(ctx, { customerId: input.customerId, slipNo: input.slipNo, driver: input.driver, vehicle: s.vehicle, noPlate: s.vehicle ? '' : 'on', litres: s.litres, rupees: s.fixed }, false, s, {}, s);
+  const typed = await typedSlip(ctx, { customerId: input.customerId, slipNo: input.slipNo, receiver: input.receiver, vehicle: s.vehicle, noPlate: s.vehicle ? '' : 'on', litres: s.litres, rupees: s.fixed }, false, s, {}, s);
   const next = await replaceSlip(ctx, s, typed, 'Did not pay the same day');
   await audit(ctx, { action: 'put on an account', subject: 'credit_slip', id: next.id, old: { customer: s.customer }, new: { customer: next.customer, slip: next.slipNo }, summary: `${slipName(next)}: ${exactLitres(next.litres)} of ${next.fuel}, first for ${s.customer}` });
   return next;

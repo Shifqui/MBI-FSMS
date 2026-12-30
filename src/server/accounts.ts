@@ -250,7 +250,7 @@ export async function statement(ctx: Ctx, customerId: number, wantedFrom: unknow
   if (!customer) return null;
   const to = isDay(wantedTo) && wantedTo <= today ? wantedTo : today, from = isDay(wantedFrom) && wantedFrom <= to ? wantedFrom : `${to.slice(0, 7)}-01`;
   const lines = [
-    ...(await customerSlips(ctx.sql, customerId)).map((s) => ({ key: `s${s.id}`, day: s.day, what: `Slip ${s.slipNo}: ${exactLitres(s.litres)} of ${s.fuel}, ${vehicleOf(s)}${s.driver ? `, ${s.driver}` : ''}`, charged: s.rupees ?? 0, paid: null })),
+    ...(await customerSlips(ctx.sql, customerId)).map((s) => ({ key: `s${s.id}`, day: s.day, what: `Slip ${s.slipNo}: ${exactLitres(s.litres)} of ${s.fuel}, ${vehicleOf(s)}${s.receiver ? `, ${s.receiver}` : ''}`, charged: s.rupees ?? 0, paid: null })),
     ...(await payments(ctx, customerId)).reverse().map((p) => ({ key: `p${p.id}`, day: p.paidOn, what: `Paid by ${PAY_METHODS[p.method].toLowerCase()}${p.reference ? ` ${p.reference}` : ''}${p.what ? `, for ${p.what.toLowerCase()}` : ''}`, charged: null, paid: p.rupees })),
   ].filter((l) => l.day <= to).sort((a, b) => a.day.localeCompare(b.day)), before = lines.filter((l) => l.day < from), mine = lines.filter((l) => l.day >= from);
   const total = (list: typeof lines, of: 'charged' | 'paid') => sum(list.map((l) => l[of] ?? 0)), opening = round2(customer.oldBalance + total(before, 'charged') - total(before, 'paid'));
@@ -261,14 +261,15 @@ export async function statement(ctx: Ctx, customerId: number, wantedFrom: unknow
 
 // The station's own details, printed at the top of a bill
 
-export type Letterhead = { name: string; address: string | null; phone: string | null; /** K15: for tax invoices */ vatName: string | null; vatNo: string | null; invoiceCode: string | null };
-export const letterhead = async (sql: Sql) => (await sql.query<Letterhead>('select name, address, phone, vat_name as "vatName", vat_no as "vatNo", invoice_code as "invoiceCode" from station'))[0];
+export type Letterhead = { /** The name on the bills */ name: string; address: string | null; phone: string | null; /** K15: for tax invoices */ vatName: string | null; vatNo: string | null; invoiceCode: string | null; /** The last number used before the system */ lastInvoice: number; supplyPlace: string | null };
+export const letterhead = async (sql: Sql) => (await sql.query<Letterhead>('select coalesce(bill_name, name) as name, address, phone, vat_name as "vatName", vat_no as "vatNo", invoice_code as "invoiceCode", last_invoice as "lastInvoice", supply_place as "supplyPlace" from station'))[0];
 
 export async function setLetterhead(ctx: Ctx, input: Record<string, unknown>) {
   need(ctx, 'setUp');
-  const { address, phone, vatName, vatNo, invoiceCode } = await letterhead(ctx.sql), get = (key: string, max: number) => (String(input[key] ?? '').trim() ? text(input[key], key, '', max) : null);
-  const next = { address: get('address', 200), phone: get('phone', 60), vatName: get('vatName', 120), vatNo: vatNumber(input.vatNo), invoiceCode: String(input.invoiceCode ?? '').trim().toUpperCase() || null };
+  const old = await letterhead(ctx.sql), last = String(input.lastInvoice ?? '').trim(), get = (key: string, max: number) => (String(input[key] ?? '').trim() ? text(input[key], key, '', max) : null);
+  const next = { name: get('name', 120) ?? old.name, address: get('address', 200), phone: get('phone', 60), vatName: get('vatName', 120), vatNo: vatNumber(input.vatNo), invoiceCode: String(input.invoiceCode ?? '').trim().toUpperCase() || null, lastInvoice: last ? parseNumber(last) ?? -1 : 0, supplyPlace: get('supplyPlace', 60) };
   if (next.invoiceCode && !/^[A-Z0-9]{1,15}$/.test(next.invoiceCode)) throw new RuleError('Check the invoice code.', { invoiceCode: 'Use 1 to 15 letters and numbers, without spaces.' });
-  await ctx.sql.query('update station set address = $1, phone = $2, vat_name = $3, vat_no = $4, invoice_code = $5', [next.address, next.phone, next.vatName, next.vatNo, next.invoiceCode]);
-  await audit(ctx, { action: 'bill details changed', subject: 'station', old: { address, phone, vatName, vatNo, invoiceCode }, new: next, summary: 'What is printed at the top of the bills and tax invoices' });
+  if (!Number.isInteger(next.lastInvoice) || next.lastInvoice < 0 || next.lastInvoice > 1e6) throw new RuleError('Check the last invoice number.', { lastInvoice: 'Enter only the number at the end, such as 14.' });
+  await ctx.sql.query('update station set address = $1, phone = $2, vat_name = $3, vat_no = $4, invoice_code = $5, bill_name = $6, last_invoice = $7, supply_place = $8', [next.address, next.phone, next.vatName, next.vatNo, next.invoiceCode, next.name, next.lastInvoice, next.supplyPlace]);
+  await audit(ctx, { action: 'bill details changed', subject: 'station', old, new: next, summary: 'What is printed at the top of the bills and tax invoices' });
 }

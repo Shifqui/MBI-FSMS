@@ -25,8 +25,8 @@ export default async function BillPage({ params }: PageProps<'/credit/bill/[id]'
         <div className="line"><div><h1>{top.name}</h1>{top.address && <p>{top.address}</p>}{top.phone && <p>{top.phone}</p>}</div><div><h2>Bill {bill.id}</h2><p>{longDay(dayOf(bill.madeAt))}</p></div></div>
         <div className="rule"><p className="quiet">To</p><p><b>{customer.name}</b></p>{customer.person && <p>{customer.person}</p>}{customer.address && <p>{customer.address}</p>}</div>
         <p>Fuel on credit from {longDay(bill.from)} to {longDay(bill.upTo)}</p>
-        <Table head={['Day', 'Slip', 'Vehicle and driver', 'Fuel', 'Litres', 'Price', 'Amount']} numeric={[4, 5, 6]} rows={[
-          ...slips.map((s) => ({ key: s.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(s.day)}</span>, s.slipNo, <span key="v">{s.vehicle ?? 'No number plate'}{s.driver && <><br /><span className="quiet">{s.driver}</span></>}</span>, s.fuel, exactLitres(s.litres), money(s.price!), money(s.rupees!)] })),
+        <Table head={['Day', 'Slip', 'Vehicle and receiver', 'Fuel', 'Litres', 'Price', 'Amount']} numeric={[4, 5, 6]} rows={[
+          ...slips.map((s) => ({ key: s.id, cells: [<span key="d" style={{ whiteSpace: 'nowrap' }}>{plainDay(s.day)}</span>, s.slipNo, <span key="v">{s.vehicle ?? 'No number plate'}{s.receiver && <><br /><span className="quiet">{s.receiver}</span></>}</span>, s.fuel, exactLitres(s.litres), money(s.price!), money(s.rupees!)] })),
           { key: 'sum', total: true, cells: ['Total', '', '', '', '', '', money(bill.rupees)] },
         ]} />
         <Facts wide items={[
@@ -40,7 +40,7 @@ export default async function BillPage({ params }: PageProps<'/credit/bill/[id]'
         {bill.taxNumber ? <div className="buttons"><Link className="button secondary" href={`/credit/bill/${bill.id}/tax-invoice`}>Open tax invoice {bill.taxNumber}</Link></div> : needs.station.length || needs.customer.length ? <>
           <p>This bill is not a tax invoice. For one, enter these first:</p>
           <ul>{needs.station.length > 0 && <li>The {needs.station.join(' and the ')} of the station, <Link href="/setup">in Setup</Link></li>}{needs.customer.length > 0 && <li>The {needs.customer.join(' and the ')} of {customer.name}, <Link href={`/credit/${customer.id}`}>under Details</Link></li>}</ul>
-        </> : <><p>This bill is not a tax invoice. Make one when {customer.name} asks for it. It shows the VAT that is already in the price.</p><Form action={taxInvoiceAction} hidden={{ id: bill.id }} submit="Make a tax invoice" look="secondary" /></>}
+        </> : <><p>This bill is not a tax invoice. Make one when {customer.name} asks for it. It shows the VAT that is already in the price.</p><Form action={taxInvoiceAction} hidden={{ id: bill.id }} submit="Make a tax invoice" look="secondary"><Field label="Date of invoice" name="day" type="date" value={bill.upTo} /></Form></>}
       </section>
       <div className="noprint"><Fold title="This bill is wrong" look="link"><Form action={cancelBillAction} hidden={{ id: bill.id }} submit="Take the bill out" look="danger"><p>A bill can’t be changed. Take it out, correct what is wrong, and make a new one. Payments of the customer stay as they are.</p><Field label="What went wrong" name="reason" /></Form></Fold></div>
     </>

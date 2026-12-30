@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { billUpTo, payOff, slipAmount, taxNumber, withoutVat } from '@/domain/credit';
+import { billUpTo, inWords, payOff, slipAmount, taxNumber, withoutVat } from '@/domain/credit';
 import { settle, type Unit } from '@/domain/money';
 import { account, accounts, addCustomer, cancelBill, cancelPayment, changeCustomer, customerChoices, enterPayment, findBill, makeBill, makeDueBills, payable, payments, setCreditLimit, setCustomerActive, setLetterhead, setOldBalance, statement } from '@/server/accounts';
 import type { User } from '@/server/context';
@@ -29,7 +29,7 @@ beforeEach(async () => {
 const manager = (user = w.manager) => ({ sql: w.db, user, now: w.now });
 let number = 100;
 const PETROL = (day = D1) => `${day}_2-3_1`, DIESEL = (day = D1) => `${day}_3-5_2`;
-const slip = (over: Record<string, unknown> = {}, who = w.operator) => w.as(who, (c) => addSlip(c, { place: PETROL(), customerId: abc, vehicle: 'wp  1234', driver: 'Nimal', slipNo: String(number++), litres: 50, ...over }));
+const slip = (over: Record<string, unknown> = {}, who = w.operator) => w.as(who, (c) => addSlip(c, { place: PETROL(), customerId: abc, vehicle: 'wp  1234', receiver: 'Nimal', slipNo: String(number++), litres: 50, ...over }));
 const today = (over: Record<string, unknown> = {}, who = w.operator) => w.as(who, (c) => addSlip(c, { place: PETROL(), person: 'Kamal', vehicle: 'ABC 1', litres: 5, ...over }, true));
 const read = (shift: number, nozzle: number, value: number, who = w.operator, day = D1) => w.as(who, (c) => saveShift(c, shift, day, { [`nozzle-${nozzle}`]: value }));
 const pay = async (cash: number, card = 0, who = w.operator, key = '2-3', over = {}) => { const { id } = (await openDay(w.db))!; return w.as(who, (c) => enterMoney(c, { dayId: id, cash, card, [`shift-${key}`]: 'on', ...over })); };
@@ -145,12 +145,26 @@ describe('credit slips (K2, K4)', () => {
 
   it('need every detail, and a number of the slip book counts once', async () => {
     w.clock(D1, '10:00');
-    expect(Object.keys((await refused(slip({ place: '', customerId: '', vehicle: ' ', driver: '', slipNo: '', litres: 0 }))).fields).sort()).toEqual(['customerId', 'driver', 'litres', 'place', 'slipNo', 'vehicle']);
+    expect(Object.keys((await refused(slip({ place: '', customerId: '', vehicle: ' ', receiver: '', slipNo: '', litres: 0 }))).fields).sort()).toEqual(['customerId', 'litres', 'place', 'receiver', 'slipNo', 'vehicle']);
     expect((await refused(slip({ litres: 9500 }))).fields.litres).toContain('9,092');
     expect((await refused(slip({ litres: '', rupees: 3800000 }))).fields.rupees).toContain('9,092');
     expect((await refused(slip({ place: `${D1}_2-3_2` }))).fields.place).toBeTruthy(); // Pump 2 has no diesel
     await slip({ slipNo: 'B1' });
-    expect((await refused(slip({ slipNo: 'b1', customerId: xyz }))).fields.slipNo).toBe('Slip B1 is already in, for ABC Transport on 1 Dec.');
+    expect((await refused(slip({ slipNo: 'b1', customerId: xyz }))).fields.slipNo).toBe('Slip B1 is already in, for ABC Transport on 1 Dec: 50.0 L of Petrol 92.');
+  });
+
+  it('are entered once for each fuel when the paper slip has petrol and diesel', async () => {
+    w.clock(D1, '10:00');
+    const petrol = await slip({ slipNo: 'T1' }), both = { slipNo: 'T1', place: DIESEL() };
+    expect((await refused(slip({ ...both, customerId: xyz }))).fields.slipNo).toContain('already in, for ABC Transport');
+    const diesel = await slip({ ...both, litres: 20 });
+    expect((await unbilledSlips(w.db, abc)).map((x) => [x.slipNo, x.fuel])).toEqual([['T1', 'Petrol 92'], ['T1', 'Auto Diesel']]);
+    expect((await refused(slip({ ...both, litres: 5 }))).fields.slipNo).toContain('20.0 L of Auto Diesel');
+    // One of the two can be corrected, but not given to another customer
+    const fix = (over: object) => w.as(w.manager, (c) => correctSlip(c, diesel.id, { slipNo: 'T1', customerId: abc, vehicle: petrol.vehicle, receiver: 'Nimal', litres: 25, reason: 'Typed wrong', ...over }));
+    expect((await refused(fix({ customerId: xyz }))).fields.slipNo).toContain('already in');
+    await fix({});
+    expect((await unbilledSlips(w.db, abc)).map((x) => x.litres)).toEqual([50, 25]);
   });
 
   it('can be for a vehicle that has no number yet', async () => {
@@ -162,10 +176,10 @@ describe('credit slips (K2, K4)', () => {
   it('can be written in rupees, and then exactly that amount is owed', async () => {
     w.clock(D1, '10:00');
     const s = await slip({ litres: '', rupees: '5,000', place: DIESEL() });
-    expect([s.litres, s.rupees, s.driver]).toEqual([16.67, 5000, 'Nimal']);
+    expect([s.litres, s.rupees, s.receiver]).toEqual([16.67, 5000, 'Nimal']);
     expect(await owed()).toBe(5000);
     expect((await refused(slip({ litres: 10, rupees: 5000 }))).fields.rupees).toContain('comes to Rs 4,000');
-    await w.as(w.manager, (c) => correctSlip(c, s.id, { customerId: abc, vehicle: s.vehicle, driver: 'Nimal', slipNo: s.slipNo, litres: 20, rupees: '', reason: 'Typed wrong' }));
+    await w.as(w.manager, (c) => correctSlip(c, s.id, { customerId: abc, vehicle: s.vehicle, receiver: 'Nimal', slipNo: s.slipNo, litres: 20, rupees: '', reason: 'Typed wrong' }));
     expect(await owed()).toBe(6000);
   });
 
@@ -183,7 +197,7 @@ describe('credit slips (K2, K4)', () => {
   });
 
   it('are corrected by the manager, and the first entry stays on record', async () => {
-    w.clock(D1, '10:00'); const s = await slip({ slipNo: 'C1' }), fix = (over: object, who = w.manager) => w.as(who, (c) => correctSlip(c, s.id, { customerId: abc, vehicle: s.vehicle, driver: 'Nimal', slipNo: 'C1', litres: 50, reason: 'Typed wrong', ...over }));
+    w.clock(D1, '10:00'); const s = await slip({ slipNo: 'C1' }), fix = (over: object, who = w.manager) => w.as(who, (c) => correctSlip(c, s.id, { customerId: abc, vehicle: s.vehicle, receiver: 'Nimal', slipNo: 'C1', litres: 50, reason: 'Typed wrong', ...over }));
     await refused(fix({ litres: 40 }, w.operator));
     expect((await refused(fix({}))).message).toContain('already on record');
     expect((await refused(fix({ litres: 40, reason: '' }))).fields.reason).toBeTruthy();
@@ -250,7 +264,7 @@ describe('after the close (K4)', () => {
 
   it('a forgotten slip counts at once', async () => {
     await firstDay();
-    const late = (slipNo: string, who = w.manager, over = {}) => w.as(who, (c) => enterLateSlip(c, { place: PETROL(), customerId: abc, vehicle: 'WP 9', driver: 'Sunil', slipNo, litres: 10, reason: 'Found under the counter', ...over }));
+    const late = (slipNo: string, who = w.manager, over = {}) => w.as(who, (c) => enterLateSlip(c, { place: PETROL(), customerId: abc, vehicle: 'WP 9', receiver: 'Sunil', slipNo, litres: 10, reason: 'Found under the counter', ...over }));
     expect((await latePlaces(manager())).map((p) => p.text)).toEqual(['1 Dec, Pump 2, 7:00 AM to 11:00 AM, Petrol 92']);
     await refused(late('L1', w.operator));
     expect((await refused(late('L1', w.manager, { reason: '' }))).fields.reason).toBeTruthy();
@@ -322,9 +336,9 @@ describe('people who pay the same day (K13)', () => {
     await restNotWorked(D1, 1, 2, 4, 5, 6);
     expect((await refused(close(w))).message).toContain('Not paid yet by Kamal, Saman');
     await paid(a.id, { into: 'manager' }, w.manager);
-    await refused(w.as(w.operator, (c) => moveToAccount(c, b.id, { customerId: abc, slipNo: 'M1', driver: 'Saman' })));
-    expect(Object.keys((await refused(w.as(w.manager, (c) => moveToAccount(c, b.id, {})))).fields).sort()).toEqual(['customerId', 'driver', 'slipNo']);
-    const moved = await w.as(w.manager, (c) => moveToAccount(c, b.id, { customerId: abc, slipNo: 'M1', driver: 'Saman' }));
+    await refused(w.as(w.operator, (c) => moveToAccount(c, b.id, { customerId: abc, slipNo: 'M1', receiver: 'Saman' })));
+    expect(Object.keys((await refused(w.as(w.manager, (c) => moveToAccount(c, b.id, {})))).fields).sort()).toEqual(['customerId', 'receiver', 'slipNo']);
+    const moved = await w.as(w.manager, (c) => moveToAccount(c, b.id, { customerId: abc, slipNo: 'M1', receiver: 'Saman' }));
     expect([moved.customer, moved.rupees, await owed()]).toEqual(['ABC Transport', 1000, 1000]);
     await close(w);
     expect((await closedMoney(manager(), await closedDays(w.db, 1)))[0].difference).toBe(0);
@@ -406,7 +420,7 @@ describe('payments (K8, K9)', () => {
     expect((await payments(manager(), abc))[0].what).toBe(`Slip ${b.slipNo}`);
     expect((await refused(payIn({ what: `slip-${b.id}` }))).fields.what).toContain('already paid');
     // A correction of the slip takes its payment along
-    await w.as(w.manager, (c) => correctSlip(c, b.id, { customerId: abc, vehicle: b.vehicle, driver: 'Nimal', slipNo: b.slipNo, litres: 12, reason: 'Typed wrong' }));
+    await w.as(w.manager, (c) => correctSlip(c, b.id, { customerId: abc, vehicle: b.vehicle, receiver: 'Nimal', slipNo: b.slipNo, litres: 12, reason: 'Typed wrong' }));
     a = (await account(manager(), abc))!;
     expect([a.open[0].left, a.bills[0].left]).toEqual([800, 20000]);
     const second = await bill(a.open[0].id);
@@ -439,28 +453,34 @@ describe('tax invoices (K15)', () => {
     const { lines, net, vat, total } = withoutVat([{ fuel: 'Petrol 92', litres: 50, price: 414, rupees: 20700 }, { fuel: 'Petrol 92', litres: 12.08, price: 414, rupees: 5000 }, { fuel: 'Auto Diesel', litres: 10, price: 390, rupees: 3900 }], 18);
     expect(lines).toEqual([{ fuel: 'Petrol 92', litres: 62.08, price: 350.85, rupees: 21779.66 }, { fuel: 'Auto Diesel', litres: 10, price: 330.51, rupees: 3305.08 }]);
     expect([net, vat, total]).toEqual([25084.74, 4515.26, 29600]);
-    expect(taxNumber('2026-07-01', 'BR03', 1)).toBe('26JUL_BR03_1');
+    expect(taxNumber('2026-07-01', 'BR03', 1)).toBe('26JUL_BR03_0001');
+    // The total stays exact, also when the rounded unit price times the litres is a little less
+    expect(withoutVat([{ fuel: 'Auto Diesel', litres: 3000.5, price: 382, rupees: 1146191 }], 18)).toEqual({ lines: [{ fuel: 'Auto Diesel', litres: 3000.5, price: 323.73, rupees: 971348.31 }], net: 971348.31, vat: 174842.69, total: 1146191 });
+    expect([inWords(1146191), inWords(20015.5), inWords(0.05)]).toEqual(['Rupees One Million One Hundred Forty Six Thousand One Hundred Ninety One Only', 'Rupees Twenty Thousand Fifteen and Cents Fifty Only', 'Rupees Zero and Cents Five Only']);
   });
 
   it('are made from a bill once both VAT numbers and addresses are known, and keep their number', async () => {
-    const s = await firstDay(), id = await w.as(w.manager, (c) => makeBill(c, abc, { [`slip-${s.id}`]: 'on' })), make = () => w.as(w.manager, (c) => makeTaxInvoice(c, id));
+    const s = await firstDay(), id = await w.as(w.manager, (c) => makeBill(c, abc, { [`slip-${s.id}`]: 'on' })), make = (day: unknown = D1) => w.as(w.manager, (c) => makeTaxInvoice(c, id, day));
     expect((await refused(make())).message).toBe('Enter the VAT number and address of the station and the VAT number and address of ABC Transport first.');
     await refused(w.as(w.operator, (c) => setLetterhead(c, { address: 'x' })));
     expect((await refused(w.as(w.manager, (c) => setLetterhead(c, { invoiceCode: 'A-1' })))).fields.invoiceCode).toBeTruthy();
-    await w.as(w.manager, (c) => setLetterhead(c, { address: '1 Main Street', phone: '', vatNo: '111111111-7000' }));
-    await w.as(w.manager, (c) => changeCustomer(c, abc, { name: 'ABC Transport', payDays: 7, address: '2 Side Road', vatNo: '222222222' }));
-    expect(await make()).toBe('26DEC_FS1_1');
+    await w.as(w.manager, (c) => setLetterhead(c, { name: 'Main Street Filling Station', address: '1 Main Street', phone: '', vatNo: '111111111-7000', lastInvoice: '14', supplyPlace: 'Sample Town' }));
+    expect((await refused(w.as(w.manager, (c) => setLetterhead(c, { lastInvoice: '26SEP_MBI_0014' })))).fields.lastInvoice).toBeTruthy();
+    await w.as(w.manager, (c) => changeCustomer(c, abc, { name: 'ABC Transport', payDays: 7, address: '2 Side Road', phone: '000 1', vatNo: '222222222' }));
+    for (const day of ['', '2026-11-30', '2099-01-01']) expect((await refused(make(day))).fields.day).toContain('from 1 Dec');
+    expect(await make()).toBe('26DEC_MBI_0015');
     expect((await refused(make())).message).toContain('already has');
     // Later changes don't reach it
     await w.as(w.manager, (c) => changeCustomer(c, abc, { name: 'ABC', payDays: 7 }));
     const t = (await taxInvoiceOf(manager(), id))!;
-    expect([t.buyer, t.seller.vatNo, t.sums.net, t.sums.vat, t.sums.total]).toEqual([{ name: 'ABC Transport', address: '2 Side Road', vatNo: '222222222' }, '111111111-7000', 16949.15, 3050.85, 20000]);
-    expect((await refused(w.as(w.manager, (c) => cancelBill(c, id, 'x')))).message).toContain('26DEC_FS1_1');
+    expect([t.day, t.from, t.to, t.place, t.seller.name]).toEqual([D1, D1, D1, 'Sample Town', 'Main Street Filling Station']);
+    expect([t.buyer, t.seller.vatNo, t.sums.net, t.sums.vat, t.sums.total]).toEqual([{ name: 'ABC Transport', address: '2 Side Road', phone: '000 1', vatNo: '222222222' }, '111111111-7000', 16949.15, 3050.85, 20000]);
+    expect((await refused(w.as(w.manager, (c) => cancelBill(c, id, 'x')))).message).toContain('26DEC_MBI_0015');
     await refused(w.as(w.manager, (c) => cancelTaxInvoice(c, t.id, 'x')));
     await w.as(w.owner, (c) => cancelTaxInvoice(c, t.id, 'Wrong name'));
     expect((await taxInvoiceOf(manager(), id))!.cancelled).toEqual({ by: 'Test Owner', reason: 'Wrong name' });
     await w.as(w.manager, (c) => changeCustomer(c, abc, { name: 'ABC Transport', payDays: 7, address: '2 Side Road', vatNo: '222222222' }));
-    expect(await make()).toBe('26DEC_FS1_2');
+    expect(await make()).toBe('26DEC_MBI_0016');
     await expect(w.db.query('delete from tax_invoice')).rejects.toThrow('records are kept');
   });
 });

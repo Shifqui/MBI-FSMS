@@ -80,7 +80,7 @@ export const SETTINGS: Record<SettingName, SettingSpec> = {
   },
   vat_percent: {
     label: 'VAT on a tax invoice', help: 'The fuel price already holds this VAT. It is shown apart on a tax invoice. Invoices that are already made keep theirs.',
-    rule: 'K15', status: 'Proposal', kind: 'number', unit: 'percent', min: 0, max: 50, value: '18',
+    rule: 'K15', status: 'Confirmed', kind: 'number', unit: 'percent', min: 0, max: 50, value: '18',
   },
 };
 

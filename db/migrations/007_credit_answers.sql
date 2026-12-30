@@ -1,16 +1,19 @@
 -- What the station's owner answered about credit customers on 30 December 2026. Rule numbers K1 to K16 refer to docs/credit-rules.md, M7 and M9 to docs/sales-and-cash-rules.md.
 
--- K15: printed on a tax invoice, exactly as on the VAT certificate
+-- The name on the bills, when it is not the name of the system. The others are for tax invoices (K15), exactly as on the VAT certificate.
+alter table station add column bill_name text;
 alter table station add column vat_name text;
 alter table station add column vat_no text;
 alter table station add column invoice_code text;
+alter table station add column last_invoice int not null default 0 check (last_invoice >= 0);   -- the last number used before the system
+alter table station add column supply_place text;
 
 -- K6: each customer has their own number of days
 alter table customer add column pay_days int not null default 30 check (pay_days between 1 and 365);
 alter table customer add column vat_no text;
 
--- K2: the driver, an amount in rupees when the slip says one, and vehicles that have no number plate yet
-alter table credit_slip add column driver text;
+-- K2: who received the fuel, an amount in rupees when the slip says one, and vehicles that have no number plate yet
+alter table credit_slip add column receiver text;
 alter table credit_slip add column rupees numeric(14,2) check (rupees > 0);     -- null: the litres times the price of the day
 alter table credit_slip alter column vehicle drop not null;
 -- K13: someone who pays later the same day. They are no customer and get no slip from the book.
@@ -37,13 +40,16 @@ create table tax_invoice (
   serial int not null unique,
   number text not null unique,
   bill_id int not null references bill,
+  invoice_date date not null,
   vat_percent numeric(5,2) not null check (vat_percent >= 0),
+  supply_place text,
   seller_name text not null,
   seller_address text not null,
   seller_phone text,
   seller_vat_no text not null,
   buyer_name text not null,
   buyer_address text not null,
+  buyer_phone text,
   buyer_vat_no text not null,
   made_by int not null references app_user,
   made_at timestamptz not null,

@@ -13,19 +13,21 @@ export const Over = ({ children }: { children: ReactNode }) => <span className="
 
 type Choices = { id: number; name: string }[];
 const named = (customers: Choices) => customers.map((c) => ({ value: c.id, text: c.name }));
-/** K2, and with sameDay K13: no customer, no slip from the book and no driver besides the person */
-export const SlipFields = ({ customers = [], slip, sameDay }: { customers?: Choices; slip?: Slip; sameDay?: boolean }) => (
+/** K2: in the order of the paper slip. place: where the fuel came from. With sameDay, K13: a name instead of the customer and the slip. */
+export const SlipFields = ({ customers = [], slip, sameDay, place }: { customers?: Choices; slip?: Slip; sameDay?: boolean; place?: ReactNode }) => (
   <>
+    {!sameDay && <Field label="Slip number" name="slipNo" value={slip?.slipNo ?? undefined} hint="The red number. A slip with two fuels is entered once for each fuel." />}
     {sameDay ? <Field label="Name" name="person" value={slip?.customer} /> : <Field label="Customer" name="customerId" empty="Choose a customer" value={slip?.customerId ?? undefined} options={named(customers)} />}
     <div className="form" style={{ gap: 8 }}><Field label="Vehicle number" name="vehicle" value={slip?.vehicle ?? undefined} /><Tick name="noPlate" on={!!slip && !slip.vehicle}>It has no number plate yet</Tick></div>
-    {!sameDay && <><Field label="Driver" name="driver" value={slip?.driver ?? undefined} /><Field label="Slip number" name="slipNo" value={slip?.slipNo ?? undefined} hint="From the slip book" /></>}
+    {place}
     <Field label="Litres" name="litres" numeric value={slip?.litres} />
     <Field label="Amount, Rs" name="rupees" numeric value={slip?.fixed ?? undefined} hint="Enter the litres, the amount or both. The system works out the other one." />
+    {!sameDay && <Field label="Receiver’s name" name="receiver" value={slip?.receiver ?? undefined} />}
   </>
 );
 
-/** Slip 503, WP 1234, driver Nimal */
-export const slipFacts = (s: Slip) => [s.slipNo ? `Slip ${s.slipNo}` : 'Pays the same day', vehicleOf(s), ...(s.driver ? [`driver ${s.driver}`] : [])].join(', ');
+/** Slip 503, WP 1234, received by Nimal */
+export const slipFacts = (s: Slip) => [s.slipNo ? `Slip ${s.slipNo}` : 'Pays the same day', vehicleOf(s), ...(s.receiver ? [`received by ${s.receiver}`] : [])].join(', ');
 const paidText = (s: Slip) => (s.paid ? `Paid by ${PAY_METHODS[s.paid.method].toLowerCase()} to ${s.paid.by}` : 'Not paid yet');
 
 /** K3 and K4: the slips of a shift, next to its money */
@@ -61,7 +63,7 @@ export function UnpaidList({ slips, places, customers }: { slips: Slip[]; places
             <Field label="Paid by" name="method" value="cash" options={methods.map((m) => ({ value: m, text: PAY_METHODS[m] }))} />
             <Field label={customers ? 'Who took the money' : 'Put it with the money of'} name="into" value={customers ? TO_MANAGER : places.filter((p) => p.mine).length === 1 ? places.find((p) => p.mine)!.value : undefined} empty={customers ? undefined : 'Choose your shift'} options={into} />
           </div></Form></Fold> : <span className="quiet">No shift is running now, so the manager takes the money.</span>}
-          {customers && <Fold title="Put it on an account" look="link">{customers.length ? <Form action={moveToAccountAction} hidden={{ id: s.id }} submit="Put it on the account"><p>For someone who did not pay after all. It becomes a credit slip of the customer you choose.</p><div className="fields"><Field label="Customer" name="customerId" empty="Choose a customer" options={named(customers)} /><Field label="Slip number" name="slipNo" hint="From the slip book" /><Field label="Driver" name="driver" value={s.customer} /></div></Form> : <p>Add the credit customer first.</p>}</Fold>}
+          {customers && <Fold title="Put it on an account" look="link">{customers.length ? <Form action={moveToAccountAction} hidden={{ id: s.id }} submit="Put it on the account"><p>For someone who did not pay after all. It becomes a credit slip of the customer you choose.</p><div className="fields"><Field label="Slip number" name="slipNo" hint="The red number" /><Field label="Customer" name="customerId" empty="Choose a customer" options={named(customers)} /><Field label="Receiver’s name" name="receiver" value={s.customer} /></div></Form> : <p>Add the credit customer first.</p>}</Fold>}
         </div>
       </li>
     ))}</ul>
