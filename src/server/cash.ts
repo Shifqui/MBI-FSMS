@@ -82,6 +82,15 @@ async function differenceOn(sql: Sql, from: string, to: string): Promise<number 
   return cashBook(counts, (await cashLines(sql, from)).filter((l) => l.day <= to)).at(-1)!.difference;
 }
 
+/** E8 and B7: what the counts of a period were short or over, all together. The first count has nothing to be compared with. */
+export async function countedOut(ctx: Ctx, from: string, to: string): Promise<number> {
+  need(ctx, 'manageBank');
+  const counts = await ctx.sql.query<{ day: string; rupees: number }>('select day::text as day, rupees::float8 as rupees from cash_count where cancelled_at is null and day <= $1 order by day', [to]), base = counts.filter((c) => c.day < from).at(-1) ?? counts[0];
+  if (!base) return 0;
+  const book = cashBook(counts.filter((c) => c.day >= base.day), (await cashLines(ctx.sql, base.day)).filter((l) => l.day <= to));
+  return round2(book.reduce((a, d) => a + (d.day >= from ? d.difference ?? 0 : 0), 0));
+}
+
 export async function cancelCount(ctx: Ctx, id: number, why: unknown) {
   need(ctx, 'manageBank');
   const c = await one(ctx.sql.query<CashCount>(`${COUNT} and c.id = $1`, [id]));

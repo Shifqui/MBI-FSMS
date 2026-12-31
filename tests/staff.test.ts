@@ -6,7 +6,7 @@ import { closeDay } from '@/server/closing';
 import { askCorrection } from '@/server/corrections';
 import { enterMoney, shiftsToHandOver } from '@/server/handovers';
 import { addAttendance, attendanceOn, copyWeek, leaveOf, ownWork, repeatWeek, saveAttendance, savePlan, timesOn, unmarkedDays, weekPlan } from '@/server/roster';
-import { addExtra, advanceLeft, advanceRooms, advancesOf, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, dueMonth, enterAdvance, findSalarySlip, ownSalaries, paySalaries, salariesOf, salaryMonth, sendSalaries, shortOf, takeBackSalaries, waitingAdvances } from '@/server/salaries';
+import { addExtra, advanceLeft, advanceRooms, advancesOf, approveSalaries, cancelAdvance, cancelExtra, cancelSalaryPayment, decideAdvance, dueMonth, enterAdvance, findSalarySlip, ownSalaries, paySalaries, salariesOf, salaryCost, salaryMonth, sendSalaries, shortOf, takeBackSalaries, waitingAdvances } from '@/server/salaries';
 import { setPrice } from '@/server/money';
 import { changeSetting } from '@/server/settings';
 import { saveShift } from '@/server/shift-readings';
@@ -362,8 +362,13 @@ describe('the salaries of a month (W10 to W12)', () => {
   });
 
   it('keep the rates they were sent with', async () => {
-    await december(); await send();
+    await december();
+    const cost = await salaryCost(ctx(), DEC);
+    await send();
     await w.as(w.owner, (c) => changeSetting(c, 'epf_staff_pct', null, 10));
+    await w.as(w.owner, (c) => changeSetting(c, 'epf_station_pct', null, 20));
+    // The profit counts them as they were sent (B7): Kamal by the month, with EPF and ETF, and the two others by their work
+    expect([cost.byMonth, cost.sent, await salaryCost(ctx(), DEC)]).toEqual([50025, false, { ...cost, sent: true }]);
     expect((await salaryMonth(ctx(), DEC)).lines[0].epfStaff).toBe(3480);
     w.clock(FEB, '09:00');
     expect((await salaryMonth(ctx(), JAN)).lines[0].epfStaff).toBe(4500);

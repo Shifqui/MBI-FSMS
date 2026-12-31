@@ -1,12 +1,13 @@
 # MBI-FSMS
 
-MBI Fuel Station Management System. It keeps five things for one station:
+MBI Fuel Station Management System. It keeps six things for one station:
 
 - **Fuel stock:** what comes in, what goes out through the pumps, and what should be left in each tank.
 - **Sales and cash:** fuel prices, sales in rupees, and the cash and card money of each shift next to what its pumps sold.
 - **Credit customers:** fuel given on credit, bills, tax invoices, payments and account statements, and people who pay later the same day.
 - **Staff:** who works which shift, attendance, salary advances and salaries, with the money an operator was short.
 - **Expenses, cash and banks:** what the station spends, the cash in hand, what goes to the bank, card money on its way, payments for fuel, and loans from people.
+- **Reports:** a report of each day, a report of a month or any period with sales, loads, profit and a forecast, and the daily WhatsApp message to the supplier with the order.
 
 Stock runs on meter readings and deliveries only. Neither tank has a dip chart that is known to be right, so stock is shown as an estimate and losses as "Not measured".
 
@@ -25,7 +26,9 @@ Stock runs on meter readings and deliveries only. Neither tank has a dip chart t
 | Plan the shifts, mark attendance, give salary advances within the limit, prepare salaries and mark them as paid | | Yes | Yes |
 | Set what people earn, approve larger advances and salaries | | | Yes |
 | Enter expenses, count the cash in hand, and enter bank deposits, card money, payments for fuel and loans | | Yes | Yes |
-| Take out a wrong entry of these | | On the same day | Yes |
+| See the report of a day, and send the daily message to the supplier | | Yes | Yes |
+| See the profit and the report of a month or a period, and choose which expenses count as a cost | | | Yes |
+| Take out a wrong entry of expenses, cash, banks and loans | | On the same day | Yes |
 | Set a limit for a type of expense, and see the days above it | | | Yes |
 | Enter fuel prices | | Yes | Yes, also for closed days |
 | Confirm deliveries, correct typing mistakes, check the tanks for water, close the day | | Yes | Yes |
@@ -35,7 +38,7 @@ Stock runs on meter readings and deliveries only. Neither tank has a dip chart t
 | Set up tanks, pumps, shift times, fuels and holidays | | Yes | Yes |
 | Change limits and people | | | Yes |
 
-The meters of a pump are read when each of its shifts ends. The last reading of each nozzle is its closing reading, and the manager closes the day once every shift has its readings or is marked as having none, and its money is counted. The rules for money are in [`docs/sales-and-cash-rules.md`](docs/sales-and-cash-rules.md), those for credit in [`docs/credit-rules.md`](docs/credit-rules.md), those for staff and salaries in [`docs/staff-rules.md`](docs/staff-rules.md), and those for expenses, cash, banks and loans in [`docs/expenses-and-bank-rules.md`](docs/expenses-and-bank-rules.md).
+The meters of a pump are read when each of its shifts ends. The last reading of each nozzle is its closing reading, and the manager closes the day once every shift has its readings or is marked as having none, and its money is counted. The rules for money are in [`docs/sales-and-cash-rules.md`](docs/sales-and-cash-rules.md), those for credit in [`docs/credit-rules.md`](docs/credit-rules.md), those for staff and salaries in [`docs/staff-rules.md`](docs/staff-rules.md), those for expenses, cash, banks and loans in [`docs/expenses-and-bank-rules.md`](docs/expenses-and-bank-rules.md), and those for the reports, the profit and the daily message in [`docs/report-rules.md`](docs/report-rules.md).
 
 Every entry, change and approval is kept in an audit trail that nobody can edit.
 
@@ -66,7 +69,7 @@ Records are kept in the `.data` folder. To start again, stop the system and dele
 
 ### The first evening
 
-On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel. Under **Credit customers**, add each customer with what they already owe and their days to pay. The owner sets their limits. Under **Staff**, add everyone who works at the station and plan the first week. The owner sets what each person earns. Under **Cash and bank**, add the names of the banks, count the cash that is there without the change money for the pumps, and add the people the station owes money to. Under **Expenses**, add the types the station uses. For tax invoices, enter the station's VAT number under **Setup**.
+On the first evening, open **Setup** and enter the litres in each tank and the number on each meter. The next day is the first stock day. Then open **Sales and cash** and enter the price of each fuel. Under **Credit customers**, add each customer with what they already owe and their days to pay. The owner sets their limits. Under **Staff**, add everyone who works at the station and plan the first week. The owner sets what each person earns. Under **Cash and bank**, add the names of the banks, count the cash that is there without the change money for the pumps, and add the people the station owes money to. Under **Expenses**, add the types the station uses. The owner marks the types that are not a cost of the business, such as income tax. Under **Setup**, the owner enters what a litre of the fuel in the tanks had cost, and the manager enters the dealer account number for the daily message. For tax invoices, enter the station's VAT number under **Setup**.
 
 ## Values that may still change
 
@@ -75,13 +78,12 @@ The owner changes the limits on the **Limits** page. Tanks, pumps, shift times, 
 ## Not in this version
 
 - Dip charts, loss checks and the check of delivered litres. They start once the tanks are calibrated or correct charts are obtained.
-- Losses in rupees and the commission, which need the loss checks.
+- Losses in rupees, which need the loss checks. The commission has no line of its own: it is in the cost of the fuel, which comes from the invoices after the discount.
 - Sinhala and Tamil screens for the pump operators.
-- Text messages and ordering.
+- Text messages, and sending the daily message without a person: WhatsApp opens with the text, and someone presses send. The order is only part of that message.
 - Discounts for credit customers, and text messages or QR codes for credit sales.
 - Leave requests, income tax, a check of the minimum wage, and the EPF and ETF forms.
 - The balance of bank accounts, cheques until they are cleared, photos of bills, and interest on loans.
-- Reports and profit. This part comes next.
 - Other products than fuel.
 
 ## Checks

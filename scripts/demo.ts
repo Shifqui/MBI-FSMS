@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { migrate, openFromEnv } from '@/server/db';
 import { change, type User } from '@/server/context';
 import { addUser, createFirstOwner, hasStation } from '@/server/users';
-import { listTanks, openDay, startStation } from '@/server/station';
+import { listTanks, openDay, setStartCost, startStation } from '@/server/station';
+import { messageDraft, saveMessage, setMessageDetails } from '@/server/supplier-message';
 import { addBank, listBanks } from '@/server/banks';
 import { cardsNow, cashNow, enterCardReceipt, enterCount, enterMove, markCountsSeen, paySupplier } from '@/server/cash';
 import { saveStart, saveWater } from '@/server/checks';
@@ -106,6 +107,9 @@ now = at(asOf, '22:00');
 
 const meters: Record<number, number> = { 1: 481220.4, 2: 396518.2, 3: 522087.9, 4: 713440.6 };
 await as(manager, (c) => startStation(c, { asOf, values: { 'tank-1': 6800, 'tank-2': 5200, ...Object.fromEntries(Object.entries(meters).map(([n, v]) => [`nozzle-${n}`, v])) } }));
+// What the fuel in the tanks had cost, for the profit, and what the daily message to the supplier holds
+for (const [tankId, cost] of [[1, 409.5], [2, 378]]) await as(owner, (c) => setStartCost(c, tankId, cost));
+await as(manager, (c) => setMessageDetails(c, { dealerNo: '000000', dealerName: 'Sample Filling Station', phone: '' }));
 for (const [fuelId, rupees, from] of [[1, 424, 1], [2, 390, 1], [1, 414, 15]]) await as(manager, (c) => setPrice(c, { fuelId, rupees, from: addDays(asOf, from) }));
 
 // Customers on credit. The names are invented. Each one buys the same fuel most days: the first at Pump 1 in the morning, the others at Pump 3 or Pump 2.
@@ -126,16 +130,17 @@ let slipNo = 501;
 await as(manager, (c) => addBank(c, { name: 'Sample Bank' }));
 await as(manager, (c) => addBank(c, { name: 'Second Bank', cardsOnly: 'on' }));
 const [bank, cardBank] = (await listBanks(db)).map((b) => b.id);
-await as(manager, (c) => addTypes(c, { names: 'Unloading fuel\nGifts and donations' }));
+await as(manager, (c) => addTypes(c, { names: 'Unloading fuel\nGifts and donations\nIncome tax' }));
 const types = Object.fromEntries((await listTypes(db)).map((t) => [t.name, t.id]));
 await as(owner, (c) => changeType(c, types['Unloading fuel'], { name: 'Unloading fuel', limit: 500, per: 'expense', active: 'on' }));
+await as(owner, (c) => changeType(c, types['Income tax'], { name: 'Income tax', limit: '', per: 'expense', active: 'on', inProfit: 'no' }));
 await as(manager, (c) => enterCount(c, { day: asOf, rupees: 3500 }));
 const lenders = [await as(manager, (c) => addLender(c, { name: 'Sample Lender', phone: '000 000 0001', oldBalance: 300000 })), await as(manager, (c) => addLender(c, { name: 'Second Lender', phone: '', oldBalance: '' }))].map((l) => l.id);
 type Loan = [day: number, lender: number, kind: string, rupees: number, method: 'bank' | 'cash', due?: number];
 const LOANS: Loan[] = [[3, 0, 'borrowed', 500000, 'bank', 60], [9, 1, 'borrowed', 200000, 'cash', DAYS - 2], [15, 0, 'repaid', 350000, 'bank'], [20, 1, 'repaid', 50000, 'cash']];
 const SPENT: [day: number, type: string, rupees: number, more: Record<string, unknown>][] = [
   [2, 'Stationery', 1450, { note: 'Receipt books' }], [4, 'Cleaning', 1800, {}], [6, 'Water', 3260, { method: 'bank', bankId: bank, billNo: 'W-0110' }], [8, 'Phone and internet', 4890, { method: 'bank', bankId: bank, billNo: 'P-2204' }], [11, 'Cleaning', 1800, {}],
-  [12, 'Electricity', 38600, { method: 'bank', bankId: bank, billNo: 'E-5531', reference: 'T-20418' }], [14, 'Gifts and donations', 1000, {}], [18, 'Cleaning', 1800, {}], [19, 'Transport', 2400, { paidTo: 'Sample Taxi Service' }], [22, 'Bank charges', 750, { method: 'bank', bankId: bank }],
+  [12, 'Electricity', 38600, { method: 'bank', bankId: bank, billNo: 'E-5531', reference: 'T-20418' }], [14, 'Gifts and donations', 1000, {}], [18, 'Cleaning', 1800, {}], [19, 'Transport', 2400, { paidTo: 'Sample Taxi Service' }], [21, 'Income tax', 30000, { method: 'bank', bankId: bank, billNo: 'IT-01' }], [22, 'Bank charges', 750, { method: 'bank', bankId: bank }],
   [25, 'Cleaning', 1800, {}], [26, 'Repairs and maintenance', 14500, { paidTo: 'Sample Pump Repairs', billNo: '0087', note: 'New hose for Pump 2' }], [27, 'Stationery', 900, {}],
 ];
 /** The morning: cash and card money at the bank */
@@ -144,6 +149,11 @@ async function bankDay(day: string) {
   if (rupees > 0) await as(manager, (c) => enterMove(c, { kind: 'deposit', day, rupees, bankId: bank, way: weekday(day) === 0 ? 'counter' : 'machine', reference: `S-${4400 + count(day)}` }));
   const came = (await cardsNow({ sql: db, user: manager, now }))!.days.filter((x) => bankDaysSince(x.day, day, new Set()) >= 2).reduce((a, x) => a + x.rupees, 0), charge = Math.round(came * 0.015);
   if (came) await as(manager, (c) => enterCardReceipt(c, { day, rupees: came - charge, charge, bankId: cardBank }));
+}
+/** The morning: the message to the supplier, with an order when a fuel is low. The one of the last day is still to be sent. */
+async function messageDay() {
+  const draft = await messageDraft({ sql: db, user: manager, now });
+  if (draft) await as(manager, (c) => saveMessage(c, { dayId: draft.dayId, ...Object.fromEntries(draft.products.map((p) => [`order-${p.code}`, p.litres ?? ''])), bowser: draft.bowser || 'LX-0000', deliveryDay: draft.deliveryDay }));
 }
 /** The evening: what was spent and borrowed */
 async function moneyDay(day: string, d: number) {
@@ -221,7 +231,7 @@ for (let d = 1; d <= DAYS; d++) {
       await as(manager, (c) => countMoney(c, id, { cash, card, note: forgot ? 'Counted twice. A credit slip may be missing.' : large ? 'Counted twice. The operator thinks a customer drove off.' : '' }));
     } });
   }
-  events.push({ minute: 10 * 60, run: () => bankDay(day) });
+  events.push({ minute: 7 * 60 + 40, run: messageDay }, { minute: 10 * 60, run: () => bankDay(day) });
   for (const e of events.sort((a, b) => a.minute - b.minute)) { now = at(day, clockTime(e.minute)); await e.run(); }
   for (const n of Object.keys(meters).map(Number)) meters[n] = meterAt(n, 24 * 60);
   await staffDay(day);

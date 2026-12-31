@@ -103,3 +103,6 @@ button, input, select { font: inherit; color: inherit; }
 @media screen and (max-width: 560px) { .tax .sides { grid-template-columns: 1fr; } .tax .sides > * + * { border-left: 0; border-top: 1px solid var(--ink); } }
 .bill .line { align-items: flex-start; } .bill .line > :last-child { text-align: right; }
 @media print { @page { margin: 15mm; } body { background: #fff; font-size: 12pt; } .bar, .nav, .noprint, .notice { display: none !important; } .page { max-width: none; padding: 0; } .bill { border: 0; padding: 0; } .bill .scroll { overflow: visible; } .bill table, .bill .facts { font-size: 11pt; } .bill th, .bill td, .bill .facts > div { padding-top: 4px; padding-bottom: 4px; } .bill tr, .bill .facts > div { break-inside: avoid; } }
+
+/* The daily message, as WhatsApp shows it */
+.message { margin: 0; padding: 14px 16px; border-radius: 10px; background: var(--page); font: inherit; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }

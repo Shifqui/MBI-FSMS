@@ -13,8 +13,8 @@ import { listStaff, termsIn } from './staff';
 
 // Types (E1)
 
-export type ExpenseType = { id: number; name: string; refreshments: boolean; limit: number | null; per: 'expense' | 'day' | null; active: boolean };
-export const listTypes = (sql: Sql) => sql.query<ExpenseType>('select id, name, refreshments, limit_rupees::float8 as "limit", limit_per as per, active from expense_type order by active desc, lower(name) = \'other\', lower(name)');
+export type ExpenseType = { id: number; name: string; refreshments: boolean; limit: number | null; per: 'expense' | 'day' | null; active: boolean; /** B8: a cost of the business */ inProfit: boolean };
+export const listTypes = (sql: Sql) => sql.query<ExpenseType>('select id, name, refreshments, limit_rupees::float8 as "limit", limit_per as per, active, in_profit as "inProfit" from expense_type order by active desc, lower(name) = \'other\', lower(name)');
 
 /** One name on each line */
 export async function addTypes(ctx: Ctx, input: Record<string, unknown>): Promise<{ added: string[] }> {
@@ -34,7 +34,7 @@ export async function addTypes(ctx: Ctx, input: Record<string, unknown>): Promis
   return { added };
 }
 
-/** The manager and the owner rename a type or switch it off. Only the owner changes its limit (E3). */
+/** The manager and the owner rename a type or switch it off. Only the owner changes its limit (E3), and whether it is a cost in the profit (B8). */
 export async function changeType(ctx: Ctx, id: number, input: Record<string, unknown>) {
   need(ctx, 'manageExpenses');
   const types = await listTypes(ctx.sql), old = types.find((t) => t.id === id), name = String(input.name ?? '').trim(), errors: Record<string, string> = {}, sets = can(ctx.user.role, 'changeLimits');
@@ -44,9 +44,10 @@ export async function changeType(ctx: Ctx, id: number, input: Record<string, unk
   if (sets && typed && !limit) errors.limit = 'Enter the rupees, or leave it empty.';
   if (sets && typed && per !== 'expense' && per !== 'day') errors.per = 'Choose one.';
   if (Object.keys(errors).length) throw new RuleError('Check the type.', errors);
-  const next = { name, limit, per, active: old.refreshments || input.active === 'on' };
-  await ctx.sql.query('update expense_type set name = $2, limit_rupees = $3, limit_per = $4, active = $5 where id = $1', [id, next.name, next.limit, next.per, next.active]);
-  await audit(ctx, { action: 'expense type changed', subject: 'expense_type', id, old: { name: old.name, limit: old.limit, per: old.per, active: old.active }, new: next, summary: name });
+  if (sets && input.inProfit !== undefined && input.inProfit !== 'yes' && input.inProfit !== 'no') throw new RuleError('Check the type.', { inProfit: 'Choose one.' });
+  const next = { name, limit, per, active: old.refreshments || input.active === 'on', inProfit: sets && input.inProfit !== undefined ? input.inProfit === 'yes' : old.inProfit };
+  await ctx.sql.query('update expense_type set name = $2, limit_rupees = $3, limit_per = $4, active = $5, in_profit = $6 where id = $1', [id, next.name, next.limit, next.per, next.active, next.inProfit]);
+  await audit(ctx, { action: 'expense type changed', subject: 'expense_type', id, old: { name: old.name, limit: old.limit, per: old.per, active: old.active, inProfit: old.inProfit }, new: next, summary: name });
 }
 
 // Expenses (E2 to E4)
@@ -103,13 +104,20 @@ async function byDay(sql: Sql, list: Expense[]): Promise<ExpenseDay[]> {
   return [...Map.groupBy(list, (e) => e.day)].map(([day, mine]) => ({ day, list: mine, rupees: sumOf(mine), reasons: reasons(overLimit(mine, types, expenseDayLimit), expenseDayLimit) }));
 }
 
-export type ExpenseMonth = { month: string; /** The newest first */ days: ExpenseDay[]; types: { name: string; entries: number; rupees: number }[]; /** E10: what the banks kept of the card money */ cardCharges: number; rupees: number };
-export async function expenseMonth(ctx: Ctx, month: string): Promise<ExpenseMonth> {
+export type Spending = { /** The newest first */ list: Expense[]; types: { name: string; entries: number; rupees: number; /** B8 */ inProfit: boolean }[]; /** E10: what the banks kept of the card money */ cardCharges: number; rupees: number };
+/** What was paid in a period, whenever it was entered */
+export async function spentBetween(ctx: Ctx, from: string, to: string): Promise<Spending> {
   need(ctx, 'manageExpenses');
-  const list = await ctx.sql.query<Expense>(`${EXPENSE} and e.day between $1 and $2 order by e.day desc, e.id desc`, [month, monthEnd(month)]);
-  const [{ cardCharges }] = await ctx.sql.query<{ cardCharges: number }>('select coalesce(sum(charge), 0)::float8 as "cardCharges" from card_receipt where cancelled_at is null and day between $1 and $2', [month, monthEnd(month)]);
-  const types = [...Map.groupBy(list, (e) => e.type)].map(([name, mine]) => ({ name, entries: mine.length, rupees: sumOf(mine) })).sort((a, b) => b.rupees - a.rupees || a.name.localeCompare(b.name));
-  return { month, days: await byDay(ctx.sql, list), types, cardCharges, rupees: round2(sumOf(list) + cardCharges) };
+  const list = await ctx.sql.query<Expense>(`${EXPENSE} and e.day between $1 and $2 order by e.day desc, e.id desc`, [from, to]), costs = new Map((await listTypes(ctx.sql)).map((t) => [t.id, t.inProfit]));
+  const [{ cardCharges }] = await ctx.sql.query<{ cardCharges: number }>('select coalesce(sum(charge), 0)::float8 as "cardCharges" from card_receipt where cancelled_at is null and day between $1 and $2', [from, to]);
+  const types = [...Map.groupBy(list, (e) => e.typeId)].map(([id, mine]) => ({ name: mine[0].type, entries: mine.length, rupees: sumOf(mine), inProfit: costs.get(id)! })).sort((a, b) => b.rupees - a.rupees || a.name.localeCompare(b.name));
+  return { list, types, cardCharges, rupees: round2(sumOf(list) + cardCharges) };
+}
+
+export type ExpenseMonth = Omit<Spending, 'list'> & { month: string; /** The newest first */ days: ExpenseDay[] };
+export async function expenseMonth(ctx: Ctx, month: string): Promise<ExpenseMonth> {
+  const { list, ...spent } = await spentBetween(ctx, month, monthEnd(month));
+  return { month, days: await byDay(ctx.sql, list), ...spent };
 }
 
 /** E3: the days over a limit that hold something the owner has not seen. upTo: the last entry on the page, so that a later one stays in the list. */

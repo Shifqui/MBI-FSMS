@@ -1,3 +1,4 @@
+import { COST_HINT } from '@/domain/defaults';
 import { litres } from '@/domain/numbers';
 import { moment, plainDay, toLocalInput } from '@/domain/time';
 import { arrivalNozzles, listDeliveries, openDeliveries, type Delivery } from '@/server/deliveries';
@@ -49,7 +50,7 @@ export default async function Deliveries({ searchParams }: PageProps<'/deliverie
             ['Tank', d.tank], ['Supplier', d.supplier], ['Invoice', d.invoiceNo], ['Tanker and driver', `${d.tankerNo}, ${d.driver}`], ['Truck arrived', moment(d.arrivedAt)], ['Entered by', d.enteredBy],
             ['Sold that day before unloading', `${litres(d.soldBefore ?? 0)} L`], ['Received', 'Not measured'],
           ]} />
-          <Form action={confirmDeliveryAction} hidden={{ id: d.id }} submit="Confirm delivery"><Field label="Cost per litre, Rs" name="cost" numeric hint="It counts in stock once you confirm it." /></Form>
+          <Form action={confirmDeliveryAction} hidden={{ id: d.id }} submit="Confirm delivery"><Field label="Cost per litre, Rs" name="cost" numeric hint={`${COST_HINT}. The delivery counts in stock once you confirm it.`} /></Form>
           <div className="folds"><CorrectForm d={d} /><CancelForm d={d} /></div>
         </section>
       ))}
